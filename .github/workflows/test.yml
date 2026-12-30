@@ -14,5 +14,6 @@ jobs:
           git diff --exit-code
       - run: bun install
       - run: bun run lint
+      - run: bun check
       - run: bun run test
       - run: bun run build

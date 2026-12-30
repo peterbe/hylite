@@ -23,7 +23,7 @@
     "compile:darwin-arm64": "bun build src/index.ts --target=bun-darwin-arm64 --outfile out/hylite-darwin-arm64 --bytecode --compile",
     "compile:darwin-x64": "bun build src/index.ts --target=bun-darwin-x64 --outfile out/hylite-darwin-x64 --bytecode --compile",
     "compile:windows-x64": "bun build src/index.ts --target=bun-windows-x64 --outfile out/hylite-windows-x64.exe --bytecode --compile",
-    "test": "bun test",
+    "test": "bun check && bun test",
     "lint": "biome check",
     "lint:fix": "biome check --write --unsafe",
     "build": "bun run src/build.ts",
