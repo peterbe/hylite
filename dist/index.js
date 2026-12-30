@@ -54276,61 +54276,6 @@ var require_lib = __commonJS(function(exports, module) {
   module.exports = hljs;
 });
 
-// package.json
-var require_package = __commonJS(function(exports, module) {
-  module.exports = {
-    name: "hylite",
-    version: "1.0.8",
-    description: "A command line tool for highlighting code",
-    author: "Peter @peterbe Bengtsson",
-    license: "MIT",
-    repository: {
-      type: "git",
-      url: "git://github.com/peterbe/hylite.git"
-    },
-    bin: {
-      hylite: "dist/index.js"
-    },
-    module: "src/index.ts",
-    type: "module",
-    scripts: {
-      css: "bun run src/index.ts -c",
-      "list-css": "bun run src/index.ts --list-css",
-      "install:husky": "husky install",
-      compile: "bun build src/index.ts --outfile out/hylite --bytecode --compile",
-      "compile:linux-arm64": "bun build src/index.ts --target=bun-linux-arm64 --outfile out/hylite-linux-arm64 --bytecode --compile",
-      "compile:linux-x64": "bun build src/index.ts --target=bun-linux-x64 --outfile out/hylite-linux-x64 --bytecode --compile",
-      "compile:darwin-arm64": "bun build src/index.ts --target=bun-darwin-arm64 --outfile out/hylite-darwin-arm64 --bytecode --compile",
-      "compile:darwin-x64": "bun build src/index.ts --target=bun-darwin-x64 --outfile out/hylite-darwin-x64 --bytecode --compile",
-      "compile:windows-x64": "bun build src/index.ts --target=bun-windows-x64 --outfile out/hylite-windows-x64.exe --bytecode --compile",
-      test: "bun test",
-      lint: "biome check",
-      "lint:fix": "biome check --write --unsafe",
-      build: "bun run src/build.ts",
-      release: "np --yolo",
-      prerelease: "bun run build",
-      postinstall: "bun run build && bunx biome migrate --write"
-    },
-    devDependencies: {
-      "@biomejs/biome": "2.5.15",
-      "bun-types": "1.5.0",
-      husky: "^9.1.7",
-      np: "^10.3.0"
-    },
-    peerDependencies: {
-      typescript: "^5.9.3"
-    },
-    dependencies: {
-      commander: "^14.0.3",
-      "highlight.js": "^11.13.0"
-    },
-    engines: {
-      node: "^16 || ^18 || ^20 || ^21 || ^22",
-      bun: "^1"
-    }
-  };
-});
-
 // node_modules/commander/index.js
 var exports_commander = {};
 __exportCjs(exports_commander, {
@@ -54400,6 +54345,8 @@ var {
 // node_modules/highlight.js/es/index.js
 var import_lib = __toESM(require_lib(), 1);
 var es_default = import_lib.default;
+// package.json
+var version = "1.0.8";
 
 // src/index.ts
 var program2 = new Command2;
@@ -54455,11 +54402,10 @@ async function main(code, {
   previewServer = false,
   outputFile = "",
   listCss = false,
-  version = false
+  version: version2 = false
 } = {}) {
-  if (version) {
-    const packageJson = require_package();
-    process.stdout.write(`${packageJson.version}
+  if (version2) {
+    process.stdout.write(`${version}
 `);
     return;
   }
