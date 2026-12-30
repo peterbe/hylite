@@ -5,6 +5,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { Command } from "commander";
 import hljs from "highlight.js";
+import { version as packageJsonVersion } from "../package.json";
 
 const program = new Command();
 program
@@ -94,8 +95,7 @@ async function main(
   } = {},
 ) {
   if (version) {
-    const packageJson = require("../package.json");
-    process.stdout.write(`${packageJson.version}\n`);
+    process.stdout.write(`${packageJsonVersion}\n`);
     return;
   }
   if (listCss) {
