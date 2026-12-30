@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 
-import { version as packageJsonVersion } from "../package.json";
 import fs, { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { Command } from "commander";
 import hljs from "highlight.js";
+import { version as packageJsonVersion } from "../package.json";
 
 const program = new Command();
 program
