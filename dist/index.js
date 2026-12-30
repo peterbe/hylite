@@ -2121,27 +2121,6 @@ Expecting one of '${allowedValues.join("', '")}'`);
 
 // node_modules/highlight.js/lib/core.js
 var require_core = __commonJS(function(exports, module) {
-  function deepFreeze(obj) {
-    if (obj instanceof Map) {
-      obj.clear = obj.delete = obj.set = function() {
-        throw new Error("map is read-only");
-      };
-    } else if (obj instanceof Set) {
-      obj.add = obj.clear = obj.delete = function() {
-        throw new Error("set is read-only");
-      };
-    }
-    Object.freeze(obj);
-    Object.getOwnPropertyNames(obj).forEach((name) => {
-      const prop = obj[name];
-      const type = typeof prop;
-      if ((type === "object" || type === "function") && !Object.isFrozen(prop)) {
-        deepFreeze(prop);
-      }
-    });
-    return obj;
-  }
-
   class Response2 {
     constructor(mode) {
       if (mode.data === undefined)
@@ -2167,6 +2146,16 @@ var require_core = __commonJS(function(exports, module) {
       }
     });
     return result;
+  }
+  function deepFreeze(obj) {
+    if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
+      return obj;
+    }
+    Object.freeze(obj);
+    for (const name of Object.getOwnPropertyNames(obj)) {
+      deepFreeze(obj[name]);
+    }
+    return obj;
   }
   var SPAN_CLOSE = "</span>";
   var emitsWrappingTags = (node) => {
@@ -2895,7 +2884,7 @@ var require_core = __commonJS(function(exports, module) {
     }
     return mode;
   }
-  var version = "11.12.0";
+  var version = "11.13.0";
 
   class HTMLInjectionError extends Error {
     constructor(reason, html) {
@@ -2906,7 +2895,7 @@ var require_core = __commonJS(function(exports, module) {
   }
   var escape = escapeHTML;
   var inherit = inherit$1;
-  var NO_MATCH = Symbol("nomatch");
+  var NO_MATCH = /* @__PURE__ */ Symbol("nomatch");
   var MAX_KEYWORD_HITS = 7;
   var HLJS = function(hljs) {
     const languages = Object.create(null);
@@ -3076,10 +3065,12 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
             modeBuffer = "";
           }
         }
-        top = Object.create(mode, { parent: { value: top } });
+        modeStack.push(mode);
+        top = mode;
         return top;
       }
-      function endOfMode(mode, match, matchPlusRemainder) {
+      function endOfMode(stackIndex, match, matchPlusRemainder) {
+        const mode = modeStack[stackIndex];
         let matched = startsWith(mode.endRe, matchPlusRemainder);
         if (matched) {
           if (mode["on:end"]) {
@@ -3089,15 +3080,16 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
               matched = false;
           }
           if (matched) {
-            while (mode.endsParent && mode.parent) {
-              mode = mode.parent;
+            while (modeStack[stackIndex].endsParent && stackIndex > 0) {
+              stackIndex--;
             }
-            return mode;
+            return stackIndex;
           }
         }
-        if (mode.endsWithParent) {
-          return endOfMode(mode.parent, match, matchPlusRemainder);
+        if (mode.endsWithParent && stackIndex > 0) {
+          return endOfMode(stackIndex - 1, match, matchPlusRemainder);
         }
+        return null;
       }
       function doIgnore(lexeme) {
         if (top.matcher.regexIndex === 0) {
@@ -3137,10 +3129,11 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
       function doEndMatch(match) {
         const lexeme = match[0];
         const matchPlusRemainder = codeToHighlight.substring(match.index);
-        const endMode = endOfMode(top, match, matchPlusRemainder);
-        if (!endMode) {
+        const endIndex = endOfMode(modeStack.length - 1, match, matchPlusRemainder);
+        if (endIndex === null) {
           return NO_MATCH;
         }
+        const endMode = modeStack[endIndex];
         const origin = top;
         if (top.endScope && top.endScope._wrap) {
           processBuffer();
@@ -3159,28 +3152,28 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
             modeBuffer = lexeme;
           }
         }
-        do {
+        while (modeStack.length > endIndex) {
           if (top.scope) {
             emitter.closeNode();
           }
           if (!top.skip && !top.subLanguage) {
             relevance += top.relevance;
           }
-          top = top.parent;
-        } while (top !== endMode.parent);
+          modeStack.pop();
+          top = modeStack[modeStack.length - 1];
+        }
         if (endMode.starts) {
           startNewMode(endMode.starts, match);
         }
         return origin.returnEnd ? 0 : lexeme.length;
       }
       function processContinuations() {
-        const list = [];
-        for (let current = top;current !== language; current = current.parent) {
-          if (current.scope) {
-            list.unshift(current.scope);
+        for (let i = 1;i < modeStack.length; i++) {
+          const scope = modeStack[i].scope;
+          if (scope) {
+            emitter.openNode(scope);
           }
         }
-        list.forEach((item) => emitter.openNode(item));
       }
       let lastMatch = {};
       function processLexeme(textBeforeMatch, match) {
@@ -3236,7 +3229,8 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
       }
       const md = compileLanguage(language);
       let result = "";
-      let top = continuation || md;
+      const modeStack = continuation ? continuation.slice() : [md];
+      let top = modeStack[modeStack.length - 1];
       const continuations = {};
       const emitter = new options.__emitter(options);
       processContinuations();
@@ -3275,7 +3269,7 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
           relevance,
           illegal: false,
           _emitter: emitter,
-          _top: top
+          _top: modeStack
         };
       } catch (err) {
         if (err.message && err.message.includes("Illegal")) {
@@ -3301,7 +3295,7 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
             relevance: 0,
             errorRaised: err,
             _emitter: emitter,
-            _top: top
+            _top: modeStack
           };
         } else {
           throw err;
@@ -3313,7 +3307,7 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
         value: escape(code),
         illegal: false,
         relevance: 0,
-        _top: PLAINTEXT_LANGUAGE,
+        _top: [PLAINTEXT_LANGUAGE],
         _emitter: new options.__emitter(options)
       };
       result._emitter.addText(code);
@@ -3399,18 +3393,19 @@ https://github.com/highlightjs/highlight.js/issues/2277`);
       deprecated("10.6.0", "initHighlightingOnLoad() deprecated.  Use highlightAll() now.");
     }
     let wantsHighlight = false;
-    function highlightAll() {
+    function highlightAll(userOptions) {
+      const root = userOptions && userOptions.root || document;
       function boot() {
-        highlightAll();
+        highlightAll(userOptions);
       }
-      if (document.readyState === "loading") {
+      if (root === document && document.readyState === "loading") {
         if (!wantsHighlight) {
           window.addEventListener("DOMContentLoaded", boot, false);
         }
         wantsHighlight = true;
         return;
       }
-      const blocks = document.querySelectorAll(options.cssSelector);
+      const blocks = root.querySelectorAll(options.cssSelector);
       blocks.forEach(highlightElement);
     }
     function registerLanguage(languageName, languageDefinition) {
@@ -3613,7 +3608,8 @@ var require__1c = __commonJS(function(exports, module) {
     const COMMENTS = hljs.inherit(hljs.C_LINE_COMMENT_MODE);
     const META = {
       className: "meta",
-      begin: "#|&",
+      begin: /^[ \t]*(?=[#&])/,
+      excludeBegin: true,
       end: "$",
       keywords: {
         $pattern: UNDERSCORE_IDENT_RE,
@@ -5002,7 +4998,9 @@ var require_arduino = __commonJS(function(exports, module) {
       scope: "meta",
       begin: /#\s*include\b/,
       end: /$/,
-      keywords: { keyword: "include" },
+      keywords: [
+        "include"
+      ],
       contains: [
         {
           begin: /\\\n/
@@ -5016,19 +5014,60 @@ var require_arduino = __commonJS(function(exports, module) {
         hljs.C_BLOCK_COMMENT_MODE
       ]
     };
+    const CONTINUED_PREPROCESSOR_NUMBER = {
+      scope: "number",
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)+/
+    };
+    const UNHIGHLIGHTED_PREPROCESSOR_NUMBER = {
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)*/
+    };
+    const PREPROCESSOR_CONTAINS = [
+      {
+        begin: /\\\n/,
+        relevance: 0
+      },
+      hljs.inherit(STRINGS, { className: "string" }),
+      C_LINE_COMMENT_MODE,
+      hljs.C_BLOCK_COMMENT_MODE
+    ];
     const PREPROCESSOR = {
       className: "meta",
-      begin: /#\s*[a-z]+\b/,
       end: /$/,
-      keywords: { keyword: "if else elif endif define undef warning error line " + "pragma _Pragma ifdef ifndef include" },
-      contains: [
+      keywords: [
+        "if",
+        "else",
+        "elif",
+        "embed",
+        "endif",
+        "define",
+        "undef",
+        "warning",
+        "error",
+        "line",
+        "pragma",
+        "_Pragma",
+        "ifdef",
+        "ifndef",
+        "elifdef",
+        "elifndef",
+        "include"
+      ],
+      variants: [
         {
-          begin: /\\\n/,
-          relevance: 0
+          begin: /#\s*define\b/,
+          contains: [
+            CONTINUED_PREPROCESSOR_NUMBER,
+            NUMBERS,
+            ...PREPROCESSOR_CONTAINS
+          ]
         },
-        hljs.inherit(STRINGS, { className: "string" }),
-        C_LINE_COMMENT_MODE,
-        hljs.C_BLOCK_COMMENT_MODE
+        {
+          begin: /#\s*[a-z]+\b/,
+          contains: [
+            UNHIGHLIGHTED_PREPROCESSOR_NUMBER,
+            ...PREPROCESSOR_CONTAINS
+          ]
+        }
       ]
     };
     const PREPROCESSORS = [
@@ -5040,7 +5079,6 @@ var require_arduino = __commonJS(function(exports, module) {
       begin: regex.optional(NAMESPACE_RE) + hljs.IDENT_RE,
       relevance: 0
     };
-    const FUNCTION_TITLE = regex.optional(NAMESPACE_RE) + hljs.IDENT_RE + "\\s*\\(";
     const MAX_FUNCTION_TYPE_TOKENS = 12;
     const RESERVED_KEYWORDS = [
       "alignas",
@@ -5068,6 +5106,7 @@ var require_arduino = __commonJS(function(exports, module) {
       "constexpr",
       "constinit",
       "continue",
+      "contract_assert",
       "decltype",
       "default",
       "delete",
@@ -5098,8 +5137,10 @@ var require_arduino = __commonJS(function(exports, module) {
       "or",
       "or_eq",
       "override",
+      "pre",
       "private",
       "protected",
+      "post",
       "public",
       "reflexpr",
       "register",
@@ -5129,8 +5170,11 @@ var require_arduino = __commonJS(function(exports, module) {
       "volatile",
       "while",
       "xor",
-      "xor_eq"
+      "xor_eq",
+      "_Atomic",
+      "_BitInt"
     ];
+    const FUNCTION_TITLE = regex.optional(NAMESPACE_RE) + `\\b(?!(?:${RESERVED_KEYWORDS.map((k) => k.replace(/\|\d+/, "")).join("|")})\\b)` + hljs.IDENT_RE + "\\s*\\(";
     const RESERVED_TYPES = [
       "bool",
       "char",
@@ -5325,13 +5369,13 @@ var require_arduino = __commonJS(function(exports, module) {
       built_in: BUILT_IN,
       _type_hints: TYPE_HINTS
     };
+    const RESERVED_KEYWORD_RE = regex.either(...RESERVED_KEYWORDS.map((keyword) => keyword.replace(/\|\d+$/, "")));
     const FUNCTION_DISPATCH = {
-      className: "function.dispatch",
-      relevance: 0,
+      scope: "function.dispatch",
       keywords: {
         _hint: FUNCTION_HINTS
       },
-      begin: regex.concat(/\b/, `(?!${RESERVED_KEYWORDS.join("|")})`, hljs.IDENT_RE, regex.lookahead(/(<[^<>]+>|)\s*\(/))
+      begin: regex.concat(/\b/, `(?!${RESERVED_KEYWORD_RE}\\b)`, hljs.IDENT_RE, regex.lookahead(/(<[^<>]+>|)\s*\(/))
     };
     const EXPRESSION_CONTAINS = [
       FUNCTION_DISPATCH,
@@ -7081,15 +7125,17 @@ var require_bash = __commonJS(function(exports, module) {
       end: /\)/,
       contains: [hljs.BACKSLASH_ESCAPE]
     };
-    const COMMENT = hljs.inherit(hljs.COMMENT(), {
-      match: [
-        /(^|\s)/,
-        /#.*$/
-      ],
-      scope: {
-        2: "comment"
+    function COMMENT_BOUNDARY_CALLBACK(match, response) {
+      if (match.index === 0) {
+        return;
       }
-    });
+      const charBeforeMatch = match.input[match.index - 1];
+      if (/\s/.test(charBeforeMatch)) {
+        return;
+      }
+      response.ignoreMatch();
+    }
+    const COMMENT = hljs.inherit(hljs.COMMENT(/#/, /$/), { "on:begin": COMMENT_BOUNDARY_CALLBACK });
     const HERE_DOC = {
       begin: /<<-?\s*(?=\w+)/,
       starts: { contains: [
@@ -7150,11 +7196,15 @@ var require_bash = __commonJS(function(exports, module) {
       relevance: 10
     });
     const FUNCTION = {
-      className: "function",
-      begin: /\w[\w\d_]*\s*\(\s*\)\s*\{/,
+      scope: "function",
+      begin: /\b\w+\s*\(\s*\)\s*\{/,
       returnBegin: true,
-      contains: [hljs.inherit(hljs.TITLE_MODE, { begin: /\w[\w\d_]*/ })],
+      contains: [hljs.inherit(hljs.TITLE_MODE, { begin: /\w+/ })],
       relevance: 0
+    };
+    const BASH_ARGUMENTS = {
+      match: [/\s/, /-{1,2}[\w-]+/],
+      scope: { 2: "attr" }
     };
     const KEYWORDS = [
       "if",
@@ -7422,6 +7472,7 @@ var require_bash = __commonJS(function(exports, module) {
         FUNCTION,
         ARITHMETIC,
         COMMENT,
+        BASH_ARGUMENTS,
         HERE_DOC,
         PATH_MODE,
         QUOTE_STRING,
@@ -7780,6 +7831,22 @@ var require_c = __commonJS(function(exports, module) {
       ],
       relevance: 0
     };
+    const CONTINUED_PREPROCESSOR_NUMBER = {
+      scope: "number",
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)+/
+    };
+    const UNHIGHLIGHTED_PREPROCESSOR_NUMBER = {
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)*/
+    };
+    const PREPROCESSOR_CONTAINS = [
+      {
+        begin: /\\\n/,
+        relevance: 0
+      },
+      hljs.inherit(STRINGS, { className: "string" }),
+      C_LINE_COMMENT_MODE,
+      hljs.C_BLOCK_COMMENT_MODE
+    ];
     const PREPROCESSOR_INCLUDE = {
       scope: "meta",
       begin: /#\s*include\b/,
@@ -7800,17 +7867,24 @@ var require_c = __commonJS(function(exports, module) {
     };
     const PREPROCESSOR = {
       className: "meta",
-      begin: /#\s*[a-z]+\b/,
       end: /$/,
       keywords: { keyword: "if else elif endif define undef warning error line " + "pragma _Pragma ifdef ifndef elifdef elifndef include" },
-      contains: [
+      variants: [
         {
-          begin: /\\\n/,
-          relevance: 0
+          begin: /#\s*define\b/,
+          contains: [
+            CONTINUED_PREPROCESSOR_NUMBER,
+            NUMBERS,
+            ...PREPROCESSOR_CONTAINS
+          ]
         },
-        hljs.inherit(STRINGS, { className: "string" }),
-        C_LINE_COMMENT_MODE,
-        hljs.C_BLOCK_COMMENT_MODE
+        {
+          begin: /#\s*[a-z]+\b/,
+          contains: [
+            UNHIGHLIGHTED_PREPROCESSOR_NUMBER,
+            ...PREPROCESSOR_CONTAINS
+          ]
+        }
       ]
     };
     const PREPROCESSORS = [
@@ -7900,11 +7974,94 @@ var require_c = __commonJS(function(exports, module) {
       "bool",
       "imaginary"
     ];
+    const C_LITERALS = [
+      "true",
+      "false",
+      "NULL"
+    ];
+    const C_BUILT_INS = [
+      "stdin",
+      "stdout",
+      "stderr",
+      "abort",
+      "abs",
+      "acos",
+      "asin",
+      "atan2",
+      "atan",
+      "calloc",
+      "ceil",
+      "cosh",
+      "cos",
+      "exit",
+      "exp",
+      "fabs",
+      "floor",
+      "fmod",
+      "fprintf",
+      "fputs",
+      "free",
+      "frexp",
+      "fscanf",
+      "isalnum",
+      "isalpha",
+      "iscntrl",
+      "isdigit",
+      "isgraph",
+      "islower",
+      "isprint",
+      "ispunct",
+      "isspace",
+      "isupper",
+      "isxdigit",
+      "tolower",
+      "toupper",
+      "labs",
+      "ldexp",
+      "log10",
+      "log",
+      "malloc",
+      "realloc",
+      "memchr",
+      "memcmp",
+      "memcpy",
+      "memset",
+      "modf",
+      "pow",
+      "printf",
+      "putchar",
+      "puts",
+      "scanf",
+      "sinh",
+      "sin",
+      "snprintf",
+      "sprintf",
+      "sqrt",
+      "sscanf",
+      "strcat",
+      "strchr",
+      "strcmp",
+      "strcpy",
+      "strcspn",
+      "strlen",
+      "strncat",
+      "strncmp",
+      "strncpy",
+      "strpbrk",
+      "strrchr",
+      "strspn",
+      "strstr",
+      "tanh",
+      "tan",
+      "vfprintf",
+      "vprintf",
+      "vsprintf"
+    ];
     const KEYWORDS = {
       keyword: C_KEYWORDS,
       type: C_TYPES,
-      literal: "true false NULL",
-      built_in: "std string wstring cin cout cerr clog stdin stdout stderr stringstream istringstream ostringstream " + "auto_ptr deque list queue stack vector map set pair bitset multiset multimap unordered_set " + "unordered_map unordered_multiset unordered_multimap priority_queue make_pair array shared_ptr abort terminate abs acos " + "asin atan2 atan calloc ceil cosh cos exit exp fabs floor fmod fprintf fputs free frexp " + "fscanf future isalnum isalpha iscntrl isdigit isgraph islower isprint ispunct isspace isupper " + "isxdigit tolower toupper labs ldexp log10 log malloc realloc memchr memcmp memcpy memset modf pow " + "printf putchar puts scanf sinh sin snprintf sprintf sqrt sscanf strcat strchr strcmp " + "strcpy strcspn strlen strncat strncmp strncpy strpbrk strrchr strspn strstr tanh tan " + "vfprintf vprintf vsprintf endl initializer_list unique_ptr"
+      literal: C_LITERALS,
+      built_in: C_BUILT_INS
     };
     const EXPRESSION_CONTAINS = [
       ...PREPROCESSORS,
@@ -8971,41 +9128,24 @@ var require_coffeescript = __commonJS(function(exports, module) {
 var require_coq = __commonJS(function(exports, module) {
   function coq(hljs) {
     const KEYWORDS = [
-      "_|0",
-      "as",
-      "at",
-      "cofix",
-      "else",
-      "end",
-      "exists",
-      "exists2",
-      "fix",
-      "for",
-      "forall",
-      "fun",
-      "if",
-      "IF",
-      "in",
-      "let",
-      "match",
-      "mod",
-      "Prop",
-      "return",
-      "Set",
-      "then",
-      "Type",
-      "using",
-      "where",
-      "with",
+      "Definitional",
+      "Fail",
+      "Primitive",
+      "StrictProp",
+      "UIP",
+      "is",
+      "of",
       "Abort",
       "About",
       "Add",
       "Admit",
       "Admitted",
       "All",
+      "Allow",
       "Arguments",
       "Assumptions",
       "Axiom",
+      "Axioms",
       "Back",
       "BackTo",
       "Backtrack",
@@ -9017,17 +9157,16 @@ var require_coq = __commonJS(function(exports, module) {
       "Class",
       "Classes",
       "Close",
-      "Coercion",
-      "Coercions",
       "CoFixpoint",
       "CoInductive",
+      "Coercion",
+      "Coercions",
       "Collection",
       "Combined",
       "Compute",
       "Conjecture",
       "Conjectures",
       "Constant",
-      "constr",
       "Constraint",
       "Constructors",
       "Context",
@@ -9042,7 +9181,6 @@ var require_coq = __commonJS(function(exports, module) {
       "Dependent",
       "Derive",
       "Drop",
-      "eauto",
       "End",
       "Equality",
       "Eval",
@@ -9051,7 +9189,6 @@ var require_coq = __commonJS(function(exports, module) {
       "Existentials",
       "Existing",
       "Export",
-      "exporting",
       "Extern",
       "Extract",
       "Extraction",
@@ -9061,7 +9198,6 @@ var require_coq = __commonJS(function(exports, module) {
       "File",
       "Fixpoint",
       "Focus",
-      "for",
       "From",
       "Function",
       "Functional",
@@ -9078,7 +9214,7 @@ var require_coq = __commonJS(function(exports, module) {
       "Hints",
       "Hypotheses",
       "Hypothesis",
-      "ident",
+      "IF",
       "Identity",
       "If",
       "Immediate",
@@ -9128,7 +9264,6 @@ var require_coq = __commonJS(function(exports, module) {
       "Parametric",
       "Path",
       "Paths",
-      "pattern",
       "Polymorphic",
       "Preterm",
       "Print",
@@ -9136,6 +9271,7 @@ var require_coq = __commonJS(function(exports, module) {
       "Program",
       "Projections",
       "Proof",
+      "Prop",
       "Proposition",
       "Pwd",
       "Qed",
@@ -9156,6 +9292,7 @@ var require_coq = __commonJS(function(exports, module) {
       "Right",
       "Ring",
       "Rings",
+      "SProp",
       "Save",
       "Scheme",
       "Scope",
@@ -9199,16 +9336,54 @@ var require_coq = __commonJS(function(exports, module) {
       "Universes",
       "Unset",
       "Unshelve",
-      "using",
       "Variable",
       "Variables",
       "Variant",
       "Verbose",
       "Visibility",
+      "_|0",
+      "as",
+      "at",
+      "cofix",
+      "constr",
+      "eauto",
+      "else",
+      "end",
+      "exists",
+      "exists2",
+      "exporting",
+      "fix",
+      "for",
+      "forall",
+      "fun",
+      "ident",
+      "if",
+      "in",
+      "let",
+      "match",
+      "mod",
+      "pattern",
+      "return",
+      "then",
+      "using",
       "where",
       "with"
     ];
     const BUILT_INS = [
+      "associativity",
+      "congr",
+      "done",
+      "have",
+      "last",
+      "level",
+      "loss",
+      "next",
+      "no",
+      "suff",
+      "suffices",
+      "unlock",
+      "without",
+      "wlog",
       "abstract",
       "absurd",
       "admit",
@@ -9251,8 +9426,8 @@ var require_coq = __commonJS(function(exports, module) {
       "destruct",
       "destruction",
       "dintuition",
-      "discriminate",
       "discrR",
+      "discriminate",
       "do",
       "double",
       "dtauto",
@@ -9384,7 +9559,8 @@ var require_coq = __commonJS(function(exports, module) {
       "with"
     ];
     return {
-      name: "Coq",
+      name: "Rocq",
+      aliases: ["rocq"],
       keywords: {
         keyword: KEYWORDS,
         built_in: BUILT_INS
@@ -9543,7 +9719,9 @@ var require_cpp = __commonJS(function(exports, module) {
       scope: "meta",
       begin: /#\s*include\b/,
       end: /$/,
-      keywords: { keyword: "include" },
+      keywords: [
+        "include"
+      ],
       contains: [
         {
           begin: /\\\n/
@@ -9557,19 +9735,60 @@ var require_cpp = __commonJS(function(exports, module) {
         hljs.C_BLOCK_COMMENT_MODE
       ]
     };
+    const CONTINUED_PREPROCESSOR_NUMBER = {
+      scope: "number",
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)+/
+    };
+    const UNHIGHLIGHTED_PREPROCESSOR_NUMBER = {
+      begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)*/
+    };
+    const PREPROCESSOR_CONTAINS = [
+      {
+        begin: /\\\n/,
+        relevance: 0
+      },
+      hljs.inherit(STRINGS, { className: "string" }),
+      C_LINE_COMMENT_MODE,
+      hljs.C_BLOCK_COMMENT_MODE
+    ];
     const PREPROCESSOR = {
       className: "meta",
-      begin: /#\s*[a-z]+\b/,
       end: /$/,
-      keywords: { keyword: "if else elif endif define undef warning error line " + "pragma _Pragma ifdef ifndef include" },
-      contains: [
+      keywords: [
+        "if",
+        "else",
+        "elif",
+        "embed",
+        "endif",
+        "define",
+        "undef",
+        "warning",
+        "error",
+        "line",
+        "pragma",
+        "_Pragma",
+        "ifdef",
+        "ifndef",
+        "elifdef",
+        "elifndef",
+        "include"
+      ],
+      variants: [
         {
-          begin: /\\\n/,
-          relevance: 0
+          begin: /#\s*define\b/,
+          contains: [
+            CONTINUED_PREPROCESSOR_NUMBER,
+            NUMBERS,
+            ...PREPROCESSOR_CONTAINS
+          ]
         },
-        hljs.inherit(STRINGS, { className: "string" }),
-        C_LINE_COMMENT_MODE,
-        hljs.C_BLOCK_COMMENT_MODE
+        {
+          begin: /#\s*[a-z]+\b/,
+          contains: [
+            UNHIGHLIGHTED_PREPROCESSOR_NUMBER,
+            ...PREPROCESSOR_CONTAINS
+          ]
+        }
       ]
     };
     const PREPROCESSORS = [
@@ -9581,7 +9800,6 @@ var require_cpp = __commonJS(function(exports, module) {
       begin: regex.optional(NAMESPACE_RE) + hljs.IDENT_RE,
       relevance: 0
     };
-    const FUNCTION_TITLE = regex.optional(NAMESPACE_RE) + hljs.IDENT_RE + "\\s*\\(";
     const MAX_FUNCTION_TYPE_TOKENS = 12;
     const RESERVED_KEYWORDS = [
       "alignas",
@@ -9609,6 +9827,7 @@ var require_cpp = __commonJS(function(exports, module) {
       "constexpr",
       "constinit",
       "continue",
+      "contract_assert",
       "decltype",
       "default",
       "delete",
@@ -9639,8 +9858,10 @@ var require_cpp = __commonJS(function(exports, module) {
       "or",
       "or_eq",
       "override",
+      "pre",
       "private",
       "protected",
+      "post",
       "public",
       "reflexpr",
       "register",
@@ -9670,8 +9891,11 @@ var require_cpp = __commonJS(function(exports, module) {
       "volatile",
       "while",
       "xor",
-      "xor_eq"
+      "xor_eq",
+      "_Atomic",
+      "_BitInt"
     ];
+    const FUNCTION_TITLE = regex.optional(NAMESPACE_RE) + `\\b(?!(?:${RESERVED_KEYWORDS.map((k) => k.replace(/\|\d+/, "")).join("|")})\\b)` + hljs.IDENT_RE + "\\s*\\(";
     const RESERVED_TYPES = [
       "bool",
       "char",
@@ -9866,13 +10090,13 @@ var require_cpp = __commonJS(function(exports, module) {
       built_in: BUILT_IN,
       _type_hints: TYPE_HINTS
     };
+    const RESERVED_KEYWORD_RE = regex.either(...RESERVED_KEYWORDS.map((keyword) => keyword.replace(/\|\d+$/, "")));
     const FUNCTION_DISPATCH = {
-      className: "function.dispatch",
-      relevance: 0,
+      scope: "function.dispatch",
       keywords: {
         _hint: FUNCTION_HINTS
       },
-      begin: regex.concat(/\b/, `(?!${RESERVED_KEYWORDS.join("|")})`, hljs.IDENT_RE, regex.lookahead(/(<[^<>]+>|)\s*\(/))
+      begin: regex.concat(/\b/, `(?!${RESERVED_KEYWORD_RE}\\b)`, hljs.IDENT_RE, regex.lookahead(/(<[^<>]+>|)\s*\(/))
     };
     const EXPRESSION_CONTAINS = [
       FUNCTION_DISPATCH,
@@ -10578,9 +10802,8 @@ var require_csharp = __commonJS(function(exports, module) {
       relevance: 0
     };
     const RAW_STRING = {
-      className: "string",
-      begin: /"""("*)(?!")(.|\n)*?"""\1/,
-      relevance: 1
+      scope: "string",
+      begin: /"""("*)(?!")(?:(?!"""\1(?!"))[^])*?"""\1(?!")/
     };
     const VERBATIM_STRING = {
       className: "string",
@@ -10742,10 +10965,10 @@ var require_csharp = __commonJS(function(exports, module) {
           ]
         },
         {
-          className: "meta",
-          begin: "^\\s*\\[(?=[\\w])",
+          scope: "meta",
+          begin: /^[^\S\r\n\u2028\u2029]*\[(?=\w)/,
           excludeBegin: true,
-          end: "\\]",
+          end: /\]/,
           excludeEnd: true,
           contains: [
             {
@@ -10760,8 +10983,8 @@ var require_csharp = __commonJS(function(exports, module) {
           relevance: 0
         },
         {
-          className: "function",
-          begin: "(" + TYPE_IDENT_RE + "\\s+)+" + hljs.IDENT_RE + "\\s*(<[^=]+>\\s*)?\\(",
+          scope: "function",
+          begin: "\\b(" + TYPE_IDENT_RE + "\\s+){1,10}" + hljs.IDENT_RE + "\\s*(<[^<>=]+>\\s*)?\\(",
           returnBegin: true,
           end: /\s*[{;=]/,
           excludeEnd: true,
@@ -10772,7 +10995,7 @@ var require_csharp = __commonJS(function(exports, module) {
               relevance: 0
             },
             {
-              begin: hljs.IDENT_RE + "\\s*(<[^=]+>\\s*)?\\(",
+              begin: hljs.IDENT_RE + "\\s*(<[^<>=]+>\\s*)?\\(",
               returnBegin: true,
               contains: [
                 hljs.TITLE_MODE,
@@ -10865,7 +11088,64 @@ var require_csp = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/css.js
 var require_css = __commonJS(function(exports, module) {
+  var ESCAPE_RE = "\\\\(?:" + "[\\da-fA-F]{6}(?=[\\da-fA-F])" + "|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?" + "|[^\\da-fA-F\\r\\n]" + ")";
+  var SELECTOR_IDENT_RE = (first, rest) => "(?:" + first + "|" + ESCAPE_RE + ")(?:" + rest + "|" + ESCAPE_RE + ")*";
+  var CSS_LENGTH_UNITS = [
+    "svmin",
+    "svmax",
+    "lvmin",
+    "lvmax",
+    "dvmin",
+    "dvmax",
+    "cqmin",
+    "cqmax",
+    "vmin",
+    "vmax",
+    "dpcm",
+    "dppx",
+    "grad",
+    "turn",
+    "svw",
+    "svh",
+    "svi",
+    "svb",
+    "lvw",
+    "lvh",
+    "lvi",
+    "lvb",
+    "dvw",
+    "dvh",
+    "dvi",
+    "dvb",
+    "cqw",
+    "cqh",
+    "cqi",
+    "cqb",
+    "rem",
+    "dpi",
+    "kHz",
+    "deg",
+    "rad",
+    "em",
+    "ex",
+    "ch",
+    "vw",
+    "vh",
+    "vi",
+    "vb",
+    "cm",
+    "mm",
+    "in",
+    "pt",
+    "pc",
+    "px",
+    "Hz",
+    "ms",
+    "%",
+    "s"
+  ];
   var MODES = (hljs) => {
+    const regex = hljs.regex;
     return {
       IMPORTANT: {
         scope: "meta",
@@ -10884,6 +11164,21 @@ var require_css = __commonJS(function(exports, module) {
         className: "built_in",
         begin: /[\w-]+(?=\()/
       },
+      URL_FUNCTION: {
+        begin: [/\b(?:url|data-uri)\b/, /\(/],
+        beginScope: { 1: "built_in" },
+        end: /\)|\n/,
+        endsWithParent: true,
+        contains: [
+          hljs.APOS_STRING_MODE,
+          hljs.QUOTE_STRING_MODE,
+          {
+            scope: "string",
+            begin: /[^)\s,'"{}]/,
+            end: /(?=[)\s'"{}])/
+          }
+        ]
+      },
       ATTRIBUTE_SELECTOR_MODE: {
         scope: "selector-attr",
         begin: /\[/,
@@ -10896,12 +11191,22 @@ var require_css = __commonJS(function(exports, module) {
       },
       CSS_NUMBER_MODE: {
         scope: "number",
-        begin: hljs.NUMBER_RE + "(" + "%|em|ex|ch|rem" + "|vw|vh|vmin|vmax" + "|cm|mm|in|pt|pc|px" + "|deg|grad|rad|turn" + "|s|ms" + "|Hz|kHz" + "|dpi|dpcm|dppx" + ")?",
+        begin: regex.concat(hljs.NUMBER_RE, regex.optional(regex.either(...CSS_LENGTH_UNITS)))
+      },
+      CSS_IDENTIFIER: {
+        match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
         relevance: 0
       },
       CSS_VARIABLE: {
-        className: "attr",
-        begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+        scope: "attr",
+        match: /--[A-Za-z0-9_-]+/
+      },
+      KEYFRAME_POSITION: {
+        match: [
+          /(?:^|[\s,{}])/,
+          /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+        ],
+        scope: { 2: "selector-tag" }
       }
     };
   };
@@ -11031,6 +11336,38 @@ var require_css = __commonJS(function(exports, module) {
     ...HTML_TAGS,
     ...SVG_TAGS
   ];
+  var SCOPE_AT_RULE = (hljs, modes, {
+    lineComments = false,
+    selectorInterpolation
+  } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_-]", "[a-zA-Z0-9_-]");
+    const id = SELECTOR_IDENT_RE("[a-zA-Z0-9_-]", "[a-zA-Z0-9_-]");
+    const selectorGroup = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [
+        ...comments,
+        modes.ATTRIBUTE_SELECTOR_MODE,
+        ...selectorInterpolation ? [selectorInterpolation] : [],
+        { match: regex.concat(/\./, ident), scope: "selector-class" },
+        { match: regex.concat(/#/, id), scope: "selector-id" },
+        {
+          match: regex.concat(/::?/, "(?:" + PSEUDO_SELECTORS.join("|") + ")", /(?![\w-])/),
+          scope: "selector-pseudo"
+        },
+        "self"
+      ]
+    };
+    return {
+      begin: /@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,
+      beginScope: "keyword",
+      end: /(?=[{};])/,
+      keywords: { $pattern: /[a-z-]+/, keyword: "to" },
+      contains: [...comments, selectorGroup]
+    };
+  };
   var MEDIA_FEATURES = [
     "any-hover",
     "any-pointer",
@@ -11042,6 +11379,7 @@ var require_css = __commonJS(function(exports, module) {
     "device-height",
     "device-width",
     "display-mode",
+    "dynamic-range",
     "forced-colors",
     "grid",
     "height",
@@ -11054,12 +11392,14 @@ var require_css = __commonJS(function(exports, module) {
     "pointer",
     "prefers-color-scheme",
     "prefers-contrast",
+    "prefers-reduced-data",
     "prefers-reduced-motion",
     "prefers-reduced-transparency",
     "resolution",
     "scan",
     "scripting",
     "update",
+    "video-dynamic-range",
     "width",
     "min-width",
     "max-width",
@@ -11127,7 +11467,15 @@ var require_css = __commonJS(function(exports, module) {
     "visited",
     "where"
   ].sort().reverse();
+  var DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+    "checkmark",
+    "details-content",
+    "file-selector-button",
+    "picker",
+    "picker-icon"
+  ];
   var PSEUDO_ELEMENTS = [
+    ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
     "after",
     "backdrop",
     "before",
@@ -11136,12 +11484,21 @@ var require_css = __commonJS(function(exports, module) {
     "first-letter",
     "first-line",
     "grammar-error",
+    "highlight",
     "marker",
     "part",
     "placeholder",
+    "search-text",
     "selection",
     "slotted",
-    "spelling-error"
+    "spelling-error",
+    "target-text",
+    "view-transition",
+    "view-transition-group",
+    "view-transition-group-children",
+    "view-transition-image-pair",
+    "view-transition-old",
+    "view-transition-new"
   ].sort().reverse();
   var ATTRIBUTES = [
     "accent-color",
@@ -11151,6 +11508,7 @@ var require_css = __commonJS(function(exports, module) {
     "alignment-baseline",
     "all",
     "anchor-name",
+    "anchor-scope",
     "animation",
     "animation-composition",
     "animation-delay",
@@ -11523,6 +11881,10 @@ var require_css = __commonJS(function(exports, module) {
     "pointer-events",
     "position",
     "position-anchor",
+    "position-area",
+    "position-try",
+    "position-try-fallbacks",
+    "position-try-order",
     "position-visibility",
     "print-color-adjust",
     "quotes",
@@ -11641,7 +12003,10 @@ var require_css = __commonJS(function(exports, module) {
     "view-timeline-axis",
     "view-timeline-inset",
     "view-timeline-name",
+    "view-transition-class",
+    "view-transition-group",
     "view-transition-name",
+    "view-transition-scope",
     "visibility",
     "voice-balance",
     "voice-duration",
@@ -11665,13 +12030,62 @@ var require_css = __commonJS(function(exports, module) {
     "z-index",
     "zoom"
   ].sort().reverse();
+  var COUNTER_STYLE_DESCRIPTORS = [
+    "additive-symbols",
+    "fallback",
+    "negative",
+    "pad",
+    "prefix",
+    "range",
+    "speak-as",
+    "suffix",
+    "symbols",
+    "system"
+  ];
+  var COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_\\u0080-\\uffff-]", "[a-zA-Z0-9_\\u0080-\\uffff-]");
+    const values = [
+      ...comments,
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      modes.CSS_NUMBER_MODE,
+      modes.FUNCTION_DISPATCH
+    ];
+    const parameters = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [...values, "self"]
+    };
+    return {
+      begin: regex.concat(/@counter-style/, regex.lookahead(regex.concat(trivia, "+", ident, trivia, "*", /\{/))),
+      beginScope: "keyword",
+      end: /\}/,
+      contains: [
+        ...comments,
+        {
+          begin: [
+            /(?:^|[\s;{])/,
+            regex.either(...COUNTER_STYLE_DESCRIPTORS),
+            regex.lookahead(regex.concat(trivia, "*", /:/))
+          ],
+          beginScope: { 2: "attribute" },
+          end: /(?=[;}])/,
+          contains: [...values, parameters]
+        }
+      ]
+    };
+  };
+  var PSEUDO_SELECTORS = PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
   function css(hljs) {
     const regex = hljs.regex;
     const modes = MODES(hljs);
     const VENDOR_PREFIX = { begin: /-(webkit|moz|ms|o)-(?=[a-z])/ };
     const AT_MODIFIERS = "and or not only";
     const AT_PROPERTY_RE = /@-?\w[\w]*(-\w+)*/;
-    const IDENT_RE = "[a-zA-Z-][a-zA-Z0-9_-]*";
+    const IDENT_RE = SELECTOR_IDENT_RE("[a-zA-Z-]", "[a-zA-Z0-9_-]");
     const STRINGS = [
       hljs.APOS_STRING_MODE,
       hljs.QUOTE_STRING_MODE
@@ -11686,11 +12100,12 @@ var require_css = __commonJS(function(exports, module) {
       },
       contains: [
         modes.BLOCK_COMMENT,
+        COUNTER_STYLE_AT_RULE(hljs, modes),
         VENDOR_PREFIX,
         modes.CSS_NUMBER_MODE,
         {
           className: "selector-id",
-          begin: /#[A-Za-z0-9_-]+/,
+          begin: "#" + SELECTOR_IDENT_RE("[A-Za-z0-9_-]", "[A-Za-z0-9_-]"),
           relevance: 0
         },
         {
@@ -11721,28 +12136,15 @@ var require_css = __commonJS(function(exports, module) {
             modes.CSS_NUMBER_MODE,
             modes.UNICODE_RANGE,
             ...STRINGS,
-            {
-              begin: /(url|data-uri)\(/,
-              end: /\)/,
-              relevance: 0,
-              keywords: { built_in: "url data-uri" },
-              contains: [
-                ...STRINGS,
-                {
-                  className: "string",
-                  begin: /[^)]/,
-                  endsWithParent: true,
-                  excludeEnd: true
-                }
-              ]
-            },
-            modes.FUNCTION_DISPATCH
+            modes.URL_FUNCTION,
+            modes.FUNCTION_DISPATCH,
+            modes.CSS_IDENTIFIER
           ]
         },
+        SCOPE_AT_RULE(hljs, modes),
         {
           begin: regex.lookahead(/@/),
           end: "[{;]",
-          relevance: 0,
           illegal: /:/,
           contains: [
             {
@@ -11750,16 +12152,20 @@ var require_css = __commonJS(function(exports, module) {
               begin: AT_PROPERTY_RE
             },
             {
-              begin: /\s/,
+              begin: /(?=[\s(/])/,
               endsWithParent: true,
               excludeEnd: true,
-              relevance: 0,
               keywords: {
                 $pattern: /[a-z-]+/,
                 keyword: AT_MODIFIERS,
                 attribute: MEDIA_FEATURES.join(" ")
               },
               contains: [
+                modes.BLOCK_COMMENT,
+                {
+                  match: /\bselector(?=\()/,
+                  scope: "built_in"
+                },
                 {
                   begin: /[a-z-]+(?=:)/,
                   className: "attribute"
@@ -11894,7 +12300,6 @@ var require_d = __commonJS(function(exports, module) {
 // node_modules/highlight.js/lib/languages/markdown.js
 var require_markdown = __commonJS(function(exports, module) {
   function markdown(hljs) {
-    const regex = hljs.regex;
     const INLINE_HTML = {
       begin: /<\/?[A-Za-z_]/,
       end: ">",
@@ -11905,8 +12310,28 @@ var require_markdown = __commonJS(function(exports, module) {
     const CODE = {
       className: "code",
       variants: [
-        { begin: "(`{3,})[^`](.|\\n)*?\\1`*[ ]*" },
-        { begin: "(~{3,})[^~](.|\\n)*?\\1~*[ ]*" },
+        {
+          begin: /(`{3,})(?=[^`])/,
+          end: /(`{3,})[ ]*/,
+          "on:begin": (m, resp) => {
+            resp.data._beginLen = m[1].length;
+          },
+          "on:end": (m, resp) => {
+            if (m[1].length < resp.data._beginLen)
+              resp.ignoreMatch();
+          }
+        },
+        {
+          begin: /(~{3,})(?=[^~])/,
+          end: /(~{3,})[ ]*/,
+          "on:begin": (m, resp) => {
+            resp.data._beginLen = m[1].length;
+          },
+          "on:end": (m, resp) => {
+            if (m[1].length < resp.data._beginLen)
+              resp.ignoreMatch();
+          }
+        },
         {
           begin: "```",
           end: "```+[ ]*$"
@@ -11953,35 +12378,74 @@ var require_markdown = __commonJS(function(exports, module) {
         }
       ]
     };
-    const URL_SCHEME = /[A-Za-z][A-Za-z0-9+.-]*/;
+    const scheme = /(?:(?:data|javascript|mailto):|[A-Za-z][A-Za-z0-9+.-]*:\/\/)/y;
+    function scanLinks(text, start) {
+      const last = {
+        reference: -1,
+        absolute: -1,
+        relative: -1,
+        any: -1
+      };
+      const pending = Object.assign({}, last);
+      let end = start;
+      for (;end < text.length && !/[\n\r\u2028\u2029]/.test(text[end]); end++) {
+        if (text[end] === "]") {
+          last.reference = pending.reference;
+          if (text[end + 1] === "[")
+            pending.reference = end;
+          if (text[end + 1] !== "(")
+            continue;
+          pending.any = end;
+          scheme.lastIndex = end + 2;
+          if (scheme.test(text))
+            pending.absolute = end;
+          if (/[./?&#]/.test(text[end + 2]))
+            pending.relative = end;
+        } else if (text[end] === ")") {
+          last.any = pending.any;
+          last.absolute = pending.absolute;
+          last.relative = pending.relative;
+        }
+      }
+      return {
+        start,
+        end,
+        last
+      };
+    }
+    const linkData = {};
+    function linkVariant(kind, relevance) {
+      return {
+        data: linkData,
+        begin: /\[/,
+        relevance,
+        "on:begin": (match, response) => {
+          const { index } = match;
+          const { data } = response;
+          if (data.input !== match.input || index < data.line.start || index >= data.line.end) {
+            data.line = scanLinks(match.input, index);
+            data.input = match.input;
+          }
+          const { last } = data.line;
+          if (last[kind] < index + (kind === "any" ? 1 : 2))
+            response.ignoreMatch();
+        }
+      };
+    }
+    const PLAIN_BRACKET = {
+      match: /\[/,
+      relevance: 0
+    };
     const LINK = {
       variants: [
-        {
-          begin: /\[.+?\]\[.*?\]/,
-          relevance: 0
-        },
-        {
-          begin: /\[.+?\]\(((data|javascript|mailto):|(?:http|ftp)s?:\/\/).*?\)/,
-          relevance: 2
-        },
-        {
-          begin: regex.concat(/\[.+?\]\(/, URL_SCHEME, /:\/\/.*?\)/),
-          relevance: 2
-        },
-        {
-          begin: /\[.+?\]\([./?&#].*?\)/,
-          relevance: 1
-        },
-        {
-          begin: /\[.*?\]\(.*?\)/,
-          relevance: 0
-        }
+        linkVariant("reference", 0),
+        linkVariant("absolute", 2),
+        linkVariant("relative", 1),
+        linkVariant("any", 0)
       ],
       returnBegin: true,
       contains: [
-        {
-          match: /\[(?=\])/
-        },
+        { match: /\[(?=\])/ },
         {
           className: "string",
           relevance: 0,
@@ -12043,7 +12507,8 @@ var require_markdown = __commonJS(function(exports, module) {
     ITALIC.contains.push(BOLD_WITHOUT_ITALIC);
     let CONTAINABLE = [
       INLINE_HTML,
-      LINK
+      LINK,
+      PLAIN_BRACKET
     ];
     [
       BOLD,
@@ -12103,6 +12568,7 @@ var require_markdown = __commonJS(function(exports, module) {
         CODE,
         LINK,
         LINK_REFERENCE,
+        PLAIN_BRACKET,
         ENTITY
       ]
     };
@@ -12114,6 +12580,7 @@ var require_markdown = __commonJS(function(exports, module) {
 var require_dart = __commonJS(function(exports, module) {
   function dart(hljs) {
     const regex = hljs.regex;
+    const IDENT_RE = /[A-Za-z_$][A-Za-z0-9_$]*/;
     const SUBST = {
       className: "subst",
       variants: [{ begin: "\\$[A-Za-z0-9_]+" }]
@@ -12312,7 +12779,7 @@ var require_dart = __commonJS(function(exports, module) {
       ]),
       $pattern: /[A-Za-z][A-Za-z0-9_]*\??/
     };
-    const CLASS_NAME_RE = regex.concat(/\b_?/, regex.either(/(?:[A-Z]+[a-z0-9]+)+/, /(?:[A-Z]+[a-z0-9]+)+[A-Z]+/), /(?![A-Za-z0-9_])/);
+    const CLASS_NAME_RE = regex.concat(/\b_?/, /(?:[A-Z]+[a-z0-9]+)+/, regex.optional(/[A-Z]+/), /(?![A-Za-z0-9_])/);
     const CLASS_REFERENCE = {
       match: CLASS_NAME_RE,
       scope: "title.class"
@@ -12354,8 +12821,8 @@ var require_dart = __commonJS(function(exports, module) {
         FUNCTION_REFERENCE,
         NUMBER,
         {
-          className: "meta",
-          begin: "@[A-Za-z]+"
+          scope: "meta",
+          match: regex.concat(/@/, IDENT_RE, regex.concat("(?:\\.", IDENT_RE, "){0,2}"))
         }
       ]
     };
@@ -12857,8 +13324,22 @@ var require_dockerfile = __commonJS(function(exports, module) {
 var require_dos = __commonJS(function(exports, module) {
   function dos(hljs) {
     const COMMENT = hljs.COMMENT(/^\s*@?rem\b/, /$/, { relevance: 10 });
+    const DOUBLE_COLON_COMMENT = hljs.COMMENT(/^\s*::/, /$/);
     const LABEL = {
-      begin: "^\\s*[A-Za-z._?][A-Za-z0-9_$#@~.?]*(:|\\s+label)"
+      className: "symbol",
+      begin: /^\s*:[A-Za-z._?][A-Za-z0-9_$#@~.?]*/,
+      relevance: 0
+    };
+    const GOTO = {
+      match: [
+        /\bgoto\b/,
+        /\s*/,
+        /:?[A-Za-z._?][A-Za-z0-9_$#@~.?]*/
+      ],
+      scope: {
+        1: "keyword",
+        3: "symbol"
+      }
     };
     const KEYWORDS = [
       "if",
@@ -12988,15 +13469,9 @@ var require_dos = __commonJS(function(exports, module) {
           className: "variable",
           begin: /%%[^ ]|%[^ ]+?%|![^ ]+?!/
         },
-        {
-          className: "function",
-          begin: LABEL.begin,
-          end: "goto:eof",
-          contains: [
-            hljs.inherit(hljs.TITLE_MODE, { begin: "([_a-zA-Z]\\w*\\.)*([_a-zA-Z]\\w*:)?[_a-zA-Z]\\w*" }),
-            COMMENT
-          ]
-        },
+        DOUBLE_COLON_COMMENT,
+        GOTO,
+        LABEL,
         {
           className: "number",
           begin: "\\b\\d+",
@@ -13861,6 +14336,33 @@ var require_ruby = __commonJS(function(exports, module) {
         { begin: "\\b0(_?[0-7])+r?i?\\b" }
       ]
     };
+    const REGEXP_CONTAINS = [
+      hljs.BACKSLASH_ESCAPE,
+      SUBST,
+      {
+        begin: /\[/,
+        end: /\]/,
+        contains: [
+          hljs.BACKSLASH_ESCAPE
+        ]
+      },
+      {
+        begin: /\{/,
+        end: /\}/,
+        contains: ["self", hljs.BACKSLASH_ESCAPE, SUBST]
+      }
+    ];
+    const REGEXP = {
+      scope: "regexp",
+      contains: REGEXP_CONTAINS,
+      illegal: /\n/,
+      variants: [
+        { begin: /%r\{/, end: /\}[a-z]*/ },
+        { begin: /%r\(/, end: /\)[a-z]*/ },
+        { begin: /%r!/, end: /![a-z]*/ },
+        { begin: /%r\[/, end: /\][a-z]*/ }
+      ]
+    };
     const PARAMS = {
       variants: [
         {
@@ -13951,12 +14453,13 @@ var require_ruby = __commonJS(function(exports, module) {
       UPPER_CASE_CONSTANT,
       CLASS_REFERENCE,
       METHOD_DEFINITION,
+      REGEXP,
       {
         begin: "::"
       },
       {
-        className: "symbol",
-        begin: hljs.UNDERSCORE_IDENT_RE + "(!|\\?)?:",
+        scope: "symbol",
+        begin: regex.concat(hljs.UNDERSCORE_IDENT_RE, /(!|\?)?:(?!:)/),
         relevance: 0
       },
       {
@@ -13987,32 +14490,13 @@ var require_ruby = __commonJS(function(exports, module) {
         keywords: "unless",
         contains: [
           {
-            className: "regexp",
-            contains: [
-              hljs.BACKSLASH_ESCAPE,
-              SUBST
-            ],
+            scope: "regexp",
+            contains: REGEXP_CONTAINS,
             illegal: /\n/,
             variants: [
               {
                 begin: "/",
                 end: "/[a-z]*"
-              },
-              {
-                begin: /%r\{/,
-                end: /\}[a-z]*/
-              },
-              {
-                begin: "%r\\(",
-                end: "\\)[a-z]*"
-              },
-              {
-                begin: "%r!",
-                end: "![a-z]*"
-              },
-              {
-                begin: "%r\\[",
-                end: "\\][a-z]*"
               }
             ]
           }
@@ -14027,9 +14511,10 @@ var require_ruby = __commonJS(function(exports, module) {
     const RVM_PROMPT = "(\\w+-)?\\d+\\.\\d+\\.\\d+(p\\d+)?[^\\d][^>]+>";
     const IRB_DEFAULT = [
       {
-        begin: /^\s*=>/,
+        begin: /^[^\S\r\n\u2028\u2029]*=>/,
         starts: {
           end: "$",
+          keywords: { literal: RUBY_KEYWORDS.literal },
           contains: RUBY_DEFAULT_CONTAINS
         }
       },
@@ -15946,7 +16431,7 @@ var require_fsharp = __commonJS(function(exports, module) {
     const DISCRIMINATED_UNION_TYPE_ANNOTATION = makeTypeAnnotationMode(/\bof\b/, "keyword");
     const TYPE_DECLARATION = {
       begin: [
-        /(^|\s+)/,
+        /(^|\s)/,
         /type/,
         /\s+/,
         IDENTIFIER_RE
@@ -16741,12 +17226,10 @@ var require_glsl = __commonJS(function(exports, module) {
 var require_gml = __commonJS(function(exports, module) {
   function gml(hljs) {
     const KEYWORDS = [
-      "#endregion",
-      "#macro",
-      "#region",
       "and",
       "begin",
       "break",
+      "catch",
       "case",
       "constructor",
       "continue",
@@ -16756,10 +17239,9 @@ var require_gml = __commonJS(function(exports, module) {
       "do",
       "else",
       "end",
-      "enum",
       "exit",
+      "finally",
       "for",
-      "function",
       "globalvar",
       "if",
       "mod",
@@ -16771,16 +17253,54 @@ var require_gml = __commonJS(function(exports, module) {
       "static",
       "switch",
       "then",
+      "throw",
+      "try",
       "until",
       "var",
       "while",
       "with",
       "xor"
     ];
-    const BUILT_INS = [
+    const BUILT_IN_FUNCTIONS = [
       "abs",
+      "achievement_available",
+      "achievement_event",
+      "achievement_get_challenges",
+      "achievement_get_info",
+      "achievement_get_pic",
+      "achievement_increment",
+      "achievement_load_friends",
+      "achievement_load_leaderboard",
+      "achievement_load_progress",
+      "achievement_login",
+      "achievement_login_status",
+      "achievement_logout",
+      "achievement_post",
+      "achievement_post_score",
+      "achievement_reset",
+      "achievement_send_challenge",
+      "achievement_show",
+      "achievement_show_achievements",
+      "achievement_show_challenge_notifications",
+      "achievement_show_leaderboards",
+      "ads_disable",
+      "ads_enable",
+      "ads_engagement_active",
+      "ads_engagement_available",
+      "ads_engagement_launch",
+      "ads_event",
+      "ads_event_preload",
+      "ads_get_display_height",
+      "ads_get_display_width",
+      "ads_interstitial_available",
+      "ads_interstitial_display",
+      "ads_move",
+      "ads_set_reward_callback",
+      "ads_setup",
       "alarm_get",
       "alarm_set",
+      "analytics_event",
+      "analytics_event_ext",
       "angle_difference",
       "animcurve_channel_evaluate",
       "animcurve_channel_new",
@@ -16831,6 +17351,7 @@ var require_gml = __commonJS(function(exports, module) {
       "array_reverse",
       "array_reverse_ext",
       "array_set",
+      "array_shift",
       "array_shuffle",
       "array_shuffle_ext",
       "array_sort",
@@ -16909,21 +17430,27 @@ var require_gml = __commonJS(function(exports, module) {
       "audio_listener_set_velocity",
       "audio_listener_velocity",
       "audio_master_gain",
+      "audio_music_gain",
+      "audio_music_is_playing",
       "audio_pause_all",
+      "audio_pause_music",
       "audio_pause_sound",
       "audio_pause_sync_group",
       "audio_play_in_sync_group",
+      "audio_play_music",
       "audio_play_sound",
       "audio_play_sound_at",
       "audio_play_sound_ext",
       "audio_play_sound_on",
       "audio_queue_sound",
       "audio_resume_all",
+      "audio_resume_music",
       "audio_resume_sound",
       "audio_resume_sync_group",
       "audio_set_listener_mask",
       "audio_set_master_gain",
       "audio_sound_gain",
+      "audio_sound_get_asset",
       "audio_sound_get_audio_group",
       "audio_sound_get_gain",
       "audio_sound_get_listener_mask",
@@ -16943,6 +17470,7 @@ var require_gml = __commonJS(function(exports, module) {
       "audio_start_recording",
       "audio_start_sync_group",
       "audio_stop_all",
+      "audio_stop_music",
       "audio_stop_recording",
       "audio_stop_sound",
       "audio_stop_sync_group",
@@ -16950,8 +17478,10 @@ var require_gml = __commonJS(function(exports, module) {
       "audio_sync_group_get_track_pos",
       "audio_sync_group_is_paused",
       "audio_sync_group_is_playing",
+      "audio_system",
       "audio_system_is_available",
       "audio_system_is_initialised",
+      "audio_throw_on_error",
       "base64_decode",
       "base64_encode",
       "bool",
@@ -16978,7 +17508,9 @@ var require_gml = __commonJS(function(exports, module) {
       "buffer_get_alignment",
       "buffer_get_size",
       "buffer_get_surface",
+      "buffer_get_surface_depth",
       "buffer_get_type",
+      "buffer_get_used_size",
       "buffer_load",
       "buffer_load_async",
       "buffer_load_ext",
@@ -16993,6 +17525,7 @@ var require_gml = __commonJS(function(exports, module) {
       "buffer_save_ext",
       "buffer_seek",
       "buffer_set_surface",
+      "buffer_set_surface_depth",
       "buffer_set_used_size",
       "buffer_sha1",
       "buffer_sizeof",
@@ -17048,9 +17581,6 @@ var require_gml = __commonJS(function(exports, module) {
       "clipboard_get_text",
       "clipboard_has_text",
       "clipboard_set_text",
-      "cloud_file_save",
-      "cloud_string_save",
-      "cloud_synchronise",
       "code_is_compiled",
       "collision_circle",
       "collision_circle_list",
@@ -17136,8 +17666,10 @@ var require_gml = __commonJS(function(exports, module) {
       "dbg_slider",
       "dbg_slider_int",
       "dbg_sprite",
+      "dbg_sprite_button",
       "dbg_text",
       "dbg_text_input",
+      "dbg_text_separator",
       "dbg_view",
       "dbg_view_delete",
       "dbg_view_exists",
@@ -17145,6 +17677,9 @@ var require_gml = __commonJS(function(exports, module) {
       "dcos",
       "debug_event",
       "debug_get_callstack",
+      "debug_input_playback",
+      "debug_input_record",
+      "debug_input_save",
       "degtorad",
       "device_get_tilt_x",
       "device_get_tilt_y",
@@ -17198,11 +17733,15 @@ var require_gml = __commonJS(function(exports, module) {
       "draw_circle_colour",
       "draw_clear",
       "draw_clear_alpha",
+      "draw_clear_depth",
+      "draw_clear_ext",
+      "draw_clear_stencil",
       "draw_ellipse",
       "draw_ellipse_color",
       "draw_ellipse_colour",
       "draw_enable_drawevent",
       "draw_enable_skeleton_blendmodes",
+      "draw_enable_svg_aa",
       "draw_enable_swf_aa",
       "draw_flush",
       "draw_get_alpha",
@@ -17212,6 +17751,7 @@ var require_gml = __commonJS(function(exports, module) {
       "draw_get_font",
       "draw_get_halign",
       "draw_get_lighting",
+      "draw_get_svg_aa_level",
       "draw_get_swf_aa_level",
       "draw_get_valign",
       "draw_getpixel",
@@ -17254,6 +17794,7 @@ var require_gml = __commonJS(function(exports, module) {
       "draw_set_font",
       "draw_set_halign",
       "draw_set_lighting",
+      "draw_set_svg_aa_level",
       "draw_set_swf_aa_level",
       "draw_set_valign",
       "draw_skeleton",
@@ -17493,6 +18034,71 @@ var require_gml = __commonJS(function(exports, module) {
       "filename_ext",
       "filename_name",
       "filename_path",
+      "flexpanel_calculate_layout",
+      "flexpanel_create_node",
+      "flexpanel_delete_node",
+      "flexpanel_node_get_child",
+      "flexpanel_node_get_child_hash",
+      "flexpanel_node_get_data",
+      "flexpanel_node_get_name",
+      "flexpanel_node_get_num_children",
+      "flexpanel_node_get_parent",
+      "flexpanel_node_get_struct",
+      "flexpanel_node_insert_child",
+      "flexpanel_node_layout_get_position",
+      "flexpanel_node_remove_all_children",
+      "flexpanel_node_remove_child",
+      "flexpanel_node_set_name",
+      "flexpanel_node_style_get_align_content",
+      "flexpanel_node_style_get_align_items",
+      "flexpanel_node_style_get_align_self",
+      "flexpanel_node_style_get_aspect_ratio",
+      "flexpanel_node_style_get_border",
+      "flexpanel_node_style_get_direction",
+      "flexpanel_node_style_get_display",
+      "flexpanel_node_style_get_flex",
+      "flexpanel_node_style_get_flex_basis",
+      "flexpanel_node_style_get_flex_direction",
+      "flexpanel_node_style_get_flex_grow",
+      "flexpanel_node_style_get_flex_shrink",
+      "flexpanel_node_style_get_flex_wrap",
+      "flexpanel_node_style_get_gap",
+      "flexpanel_node_style_get_height",
+      "flexpanel_node_style_get_justify_content",
+      "flexpanel_node_style_get_margin",
+      "flexpanel_node_style_get_max_height",
+      "flexpanel_node_style_get_max_width",
+      "flexpanel_node_style_get_min_height",
+      "flexpanel_node_style_get_min_width",
+      "flexpanel_node_style_get_padding",
+      "flexpanel_node_style_get_position",
+      "flexpanel_node_style_get_position_type",
+      "flexpanel_node_style_get_width",
+      "flexpanel_node_style_set_align_content",
+      "flexpanel_node_style_set_align_items",
+      "flexpanel_node_style_set_align_self",
+      "flexpanel_node_style_set_aspect_ratio",
+      "flexpanel_node_style_set_border",
+      "flexpanel_node_style_set_direction",
+      "flexpanel_node_style_set_display",
+      "flexpanel_node_style_set_flex",
+      "flexpanel_node_style_set_flex_basis",
+      "flexpanel_node_style_set_flex_direction",
+      "flexpanel_node_style_set_flex_grow",
+      "flexpanel_node_style_set_flex_shrink",
+      "flexpanel_node_style_set_flex_wrap",
+      "flexpanel_node_style_set_gap",
+      "flexpanel_node_style_set_height",
+      "flexpanel_node_style_set_justify_content",
+      "flexpanel_node_style_set_margin",
+      "flexpanel_node_style_set_max_height",
+      "flexpanel_node_style_set_max_width",
+      "flexpanel_node_style_set_min_height",
+      "flexpanel_node_style_set_min_width",
+      "flexpanel_node_style_set_padding",
+      "flexpanel_node_style_set_position",
+      "flexpanel_node_style_set_position_type",
+      "flexpanel_node_style_set_width",
       "floor",
       "font_add",
       "font_add_enable_aa",
@@ -17546,6 +18152,7 @@ var require_gml = __commonJS(function(exports, module) {
       "gamepad_button_check_released",
       "gamepad_button_count",
       "gamepad_button_value",
+      "gamepad_enumerate",
       "gamepad_get_axis_deadzone",
       "gamepad_get_button_threshold",
       "gamepad_get_description",
@@ -17612,6 +18219,8 @@ var require_gml = __commonJS(function(exports, module) {
       "gpu_get_alphatestenable",
       "gpu_get_alphatestref",
       "gpu_get_blendenable",
+      "gpu_get_blendequation",
+      "gpu_get_blendequation_sepalpha",
       "gpu_get_blendmode",
       "gpu_get_blendmode_dest",
       "gpu_get_blendmode_destalpha",
@@ -17624,7 +18233,17 @@ var require_gml = __commonJS(function(exports, module) {
       "gpu_get_cullmode",
       "gpu_get_depth",
       "gpu_get_fog",
+      "gpu_get_scissor",
+      "gpu_get_sprite_cull",
       "gpu_get_state",
+      "gpu_get_stencil_depth_fail",
+      "gpu_get_stencil_enable",
+      "gpu_get_stencil_fail",
+      "gpu_get_stencil_func",
+      "gpu_get_stencil_pass",
+      "gpu_get_stencil_read_mask",
+      "gpu_get_stencil_ref",
+      "gpu_get_stencil_write_mask",
       "gpu_get_tex_filter",
       "gpu_get_tex_filter_ext",
       "gpu_get_tex_max_aniso",
@@ -17653,6 +18272,8 @@ var require_gml = __commonJS(function(exports, module) {
       "gpu_set_alphatestenable",
       "gpu_set_alphatestref",
       "gpu_set_blendenable",
+      "gpu_set_blendequation",
+      "gpu_set_blendequation_sepalpha",
       "gpu_set_blendmode",
       "gpu_set_blendmode_ext",
       "gpu_set_blendmode_ext_sepalpha",
@@ -17661,7 +18282,17 @@ var require_gml = __commonJS(function(exports, module) {
       "gpu_set_cullmode",
       "gpu_set_depth",
       "gpu_set_fog",
+      "gpu_set_scissor",
+      "gpu_set_sprite_cull",
       "gpu_set_state",
+      "gpu_set_stencil_depth_fail",
+      "gpu_set_stencil_enable",
+      "gpu_set_stencil_fail",
+      "gpu_set_stencil_func",
+      "gpu_set_stencil_pass",
+      "gpu_set_stencil_read_mask",
+      "gpu_set_stencil_ref",
+      "gpu_set_stencil_write_mask",
       "gpu_set_tex_filter",
       "gpu_set_tex_filter_ext",
       "gpu_set_tex_max_aniso",
@@ -17691,10 +18322,12 @@ var require_gml = __commonJS(function(exports, module) {
       "highscore_name",
       "highscore_value",
       "http_get",
+      "http_get_connect_timeout",
       "http_get_file",
       "http_get_request_crossorigin",
       "http_post_string",
       "http_request",
+      "http_set_connect_timeout",
       "http_set_request_crossorigin",
       "iap_acquire",
       "iap_activate",
@@ -17825,6 +18458,7 @@ var require_gml = __commonJS(function(exports, module) {
       "layer_get_depth",
       "layer_get_element_layer",
       "layer_get_element_type",
+      "layer_get_flexpanel_node",
       "layer_get_forced_depth",
       "layer_get_fx",
       "layer_get_hspeed",
@@ -17835,6 +18469,7 @@ var require_gml = __commonJS(function(exports, module) {
       "layer_get_script_end",
       "layer_get_shader",
       "layer_get_target_room",
+      "layer_get_type",
       "layer_get_visible",
       "layer_get_vspeed",
       "layer_get_x",
@@ -17900,6 +18535,46 @@ var require_gml = __commonJS(function(exports, module) {
       "layer_sprite_xscale",
       "layer_sprite_y",
       "layer_sprite_yscale",
+      "layer_text_alpha",
+      "layer_text_angle",
+      "layer_text_blend",
+      "layer_text_charspacing",
+      "layer_text_create",
+      "layer_text_destroy",
+      "layer_text_exists",
+      "layer_text_font",
+      "layer_text_frameh",
+      "layer_text_framew",
+      "layer_text_get_alpha",
+      "layer_text_get_angle",
+      "layer_text_get_blend",
+      "layer_text_get_charspacing",
+      "layer_text_get_font",
+      "layer_text_get_frameh",
+      "layer_text_get_framew",
+      "layer_text_get_halign",
+      "layer_text_get_id",
+      "layer_text_get_linespacing",
+      "layer_text_get_text",
+      "layer_text_get_valign",
+      "layer_text_get_wrap",
+      "layer_text_get_x",
+      "layer_text_get_xorigin",
+      "layer_text_get_xscale",
+      "layer_text_get_y",
+      "layer_text_get_yorigin",
+      "layer_text_get_yscale",
+      "layer_text_halign",
+      "layer_text_linespacing",
+      "layer_text_text",
+      "layer_text_valign",
+      "layer_text_wrap",
+      "layer_text_x",
+      "layer_text_xorigin",
+      "layer_text_xscale",
+      "layer_text_y",
+      "layer_text_yorigin",
+      "layer_text_yscale",
       "layer_tile_alpha",
       "layer_tile_blend",
       "layer_tile_change",
@@ -17937,6 +18612,7 @@ var require_gml = __commonJS(function(exports, module) {
       "log10",
       "log2",
       "logn",
+      "mac_refresh_receipt_validation",
       "make_color_hsv",
       "make_color_rgb",
       "make_colour_hsv",
@@ -17950,6 +18626,7 @@ var require_gml = __commonJS(function(exports, module) {
       "matrix_build_projection_perspective",
       "matrix_build_projection_perspective_fov",
       "matrix_get",
+      "matrix_inverse",
       "matrix_multiply",
       "matrix_set",
       "matrix_stack_clear",
@@ -18101,18 +18778,18 @@ var require_gml = __commonJS(function(exports, module) {
       "part_type_alpha3",
       "part_type_blend",
       "part_type_clear",
-      "part_type_color1",
-      "part_type_color2",
-      "part_type_color3",
       "part_type_color_hsv",
       "part_type_color_mix",
       "part_type_color_rgb",
-      "part_type_colour1",
-      "part_type_colour2",
-      "part_type_colour3",
+      "part_type_color1",
+      "part_type_color2",
+      "part_type_color3",
       "part_type_colour_hsv",
       "part_type_colour_mix",
       "part_type_colour_rgb",
+      "part_type_colour1",
+      "part_type_colour2",
+      "part_type_colour3",
       "part_type_create",
       "part_type_death",
       "part_type_destroy",
@@ -18172,6 +18849,7 @@ var require_gml = __commonJS(function(exports, module) {
       "physics_apply_local_force",
       "physics_apply_local_impulse",
       "physics_apply_torque",
+      "physics_debug",
       "physics_draw_debug",
       "physics_fixture_add_point",
       "physics_fixture_bind",
@@ -18254,6 +18932,7 @@ var require_gml = __commonJS(function(exports, module) {
       "physics_particle_set_max_count",
       "physics_particle_set_radius",
       "physics_pause_enable",
+      "physics_raycast",
       "physics_remove_fixture",
       "physics_set_density",
       "physics_set_friction",
@@ -18280,6 +18959,12 @@ var require_gml = __commonJS(function(exports, module) {
       "position_meeting",
       "power",
       "ptr",
+      "push_cancel_local_notification",
+      "push_get_application_badge_number",
+      "push_get_first_local_notification",
+      "push_get_next_local_notification",
+      "push_local_notification",
+      "push_set_application_badge_number",
       "radtodeg",
       "random",
       "random_get_seed",
@@ -18308,7 +18993,6 @@ var require_gml = __commonJS(function(exports, module) {
       "rollback_set_player_prefs",
       "rollback_start_game",
       "rollback_sync_on_frame",
-      "rollback_use_late_join",
       "rollback_use_manual_start",
       "rollback_use_player_prefs",
       "rollback_use_random_input",
@@ -18328,6 +19012,8 @@ var require_gml = __commonJS(function(exports, module) {
       "room_next",
       "room_previous",
       "room_restart",
+      "room_set_background_color",
+      "room_set_background_colour",
       "room_set_camera",
       "room_set_height",
       "room_set_persistent",
@@ -18372,6 +19058,7 @@ var require_gml = __commonJS(function(exports, module) {
       "shader_set_uniform_matrix_array",
       "shaders_are_supported",
       "shop_leave_rating",
+      "show_debug_log",
       "show_debug_message",
       "show_debug_message_ext",
       "show_debug_overlay",
@@ -18405,7 +19092,6 @@ var require_gml = __commonJS(function(exports, module) {
       "skeleton_attachment_exists",
       "skeleton_attachment_get",
       "skeleton_attachment_replace",
-      "skeleton_attachment_replace_color",
       "skeleton_attachment_replace_colour",
       "skeleton_attachment_set",
       "skeleton_bone_data_get",
@@ -18446,6 +19132,7 @@ var require_gml = __commonJS(function(exports, module) {
       "sprite_get_bbox_mode",
       "sprite_get_bbox_right",
       "sprite_get_bbox_top",
+      "sprite_get_convex_hull",
       "sprite_get_height",
       "sprite_get_info",
       "sprite_get_name",
@@ -18521,12 +19208,14 @@ var require_gml = __commonJS(function(exports, module) {
       "string_width",
       "string_width_ext",
       "struct_exists",
+      "struct_exists_from_hash",
       "struct_foreach",
       "struct_get",
       "struct_get_from_hash",
       "struct_get_names",
       "struct_names_count",
       "struct_remove",
+      "struct_remove_from_hash",
       "struct_set",
       "struct_set_from_hash",
       "surface_copy",
@@ -18541,11 +19230,14 @@ var require_gml = __commonJS(function(exports, module) {
       "surface_get_format",
       "surface_get_height",
       "surface_get_target",
+      "surface_get_target_depth",
       "surface_get_target_ext",
       "surface_get_texture",
+      "surface_get_texture_depth",
       "surface_get_width",
       "surface_getpixel",
       "surface_getpixel_ext",
+      "surface_has_depth",
       "surface_reset_target",
       "surface_resize",
       "surface_save",
@@ -18646,6 +19338,9 @@ var require_gml = __commonJS(function(exports, module) {
       "url_open",
       "url_open_ext",
       "url_open_full",
+      "uwp_appbar_add_element",
+      "uwp_appbar_enable",
+      "uwp_appbar_remove_element",
       "uwp_device_touchscreen_available",
       "uwp_livetile_badge_clear",
       "uwp_livetile_badge_notification",
@@ -18771,6 +19466,8 @@ var require_gml = __commonJS(function(exports, module) {
       "window_get_y",
       "window_handle",
       "window_has_focus",
+      "window_minimise",
+      "window_minimize",
       "window_mouse_get_delta_x",
       "window_mouse_get_delta_y",
       "window_mouse_get_locked",
@@ -18778,6 +19475,8 @@ var require_gml = __commonJS(function(exports, module) {
       "window_mouse_get_y",
       "window_mouse_set",
       "window_mouse_set_locked",
+      "window_post_message",
+      "window_restore",
       "window_set_caption",
       "window_set_color",
       "window_set_colour",
@@ -18795,18 +19494,19 @@ var require_gml = __commonJS(function(exports, module) {
       "window_view_mouse_get_y",
       "window_views_mouse_get_x",
       "window_views_mouse_get_y",
-      "winphone_tile_background_color",
-      "winphone_tile_background_colour",
       "zip_add_file",
       "zip_create",
       "zip_save",
       "zip_unzip",
       "zip_unzip_async"
     ];
-    const SYMBOLS = [
-      "AudioEffect",
-      "AudioEffectType",
-      "AudioLFOType",
+    const LITERALS = [
+      "audiogroup_default",
+      "GM_is_sandboxed",
+      "self",
+      "other",
+      "all",
+      "noone",
       "GM_build_date",
       "GM_build_type",
       "GM_is_sandboxed",
@@ -18817,8 +19517,6 @@ var require_gml = __commonJS(function(exports, module) {
       "_GMFILE_",
       "_GMFUNCTION_",
       "_GMLINE_",
-      "alignmentH",
-      "alignmentV",
       "all",
       "animcurvetype_bezier",
       "animcurvetype_catmullrom",
@@ -18827,6 +19525,7 @@ var require_gml = __commonJS(function(exports, module) {
       "asset_font",
       "asset_object",
       "asset_path",
+      "asset_particlesystem",
       "asset_room",
       "asset_script",
       "asset_sequence",
@@ -18836,7 +19535,7 @@ var require_gml = __commonJS(function(exports, module) {
       "asset_tiles",
       "asset_timeline",
       "asset_unknown",
-      "audio_3D",
+      "audio_3d",
       "audio_bus_main",
       "audio_falloff_exponent_distance",
       "audio_falloff_exponent_distance_clamped",
@@ -18931,7 +19630,6 @@ var require_gml = __commonJS(function(exports, module) {
       "c_white",
       "c_yellow",
       "cache_directory",
-      "characterSpacing",
       "cmpfunc_always",
       "cmpfunc_equal",
       "cmpfunc_greater",
@@ -18940,8 +19638,6 @@ var require_gml = __commonJS(function(exports, module) {
       "cmpfunc_lessequal",
       "cmpfunc_never",
       "cmpfunc_notequal",
-      "coreColor",
-      "coreColour",
       "cr_appstart",
       "cr_arrow",
       "cr_beam",
@@ -18976,8 +19672,6 @@ var require_gml = __commonJS(function(exports, module) {
       "display_portrait_flipped",
       "dll_cdecl",
       "dll_stdcall",
-      "dropShadowEnabled",
-      "dropShadowEnabled",
       "ds_type_grid",
       "ds_type_list",
       "ds_type_map",
@@ -18996,8 +19690,6 @@ var require_gml = __commonJS(function(exports, module) {
       "ef_snow",
       "ef_spark",
       "ef_star",
-      "effectsEnabled",
-      "effectsEnabled",
       "ev_alarm",
       "ev_animation_end",
       "ev_animation_event",
@@ -19017,9 +19709,6 @@ var require_gml = __commonJS(function(exports, module) {
       "ev_async_web_image_load",
       "ev_async_web_networking",
       "ev_async_web_steam",
-      "ev_audio_playback",
-      "ev_audio_playback_ended",
-      "ev_audio_recording",
       "ev_boundary",
       "ev_boundary_view0",
       "ev_boundary_view1",
@@ -19034,11 +19723,9 @@ var require_gml = __commonJS(function(exports, module) {
       "ev_collision",
       "ev_create",
       "ev_destroy",
-      "ev_dialog_async",
       "ev_draw",
       "ev_draw_begin",
       "ev_draw_end",
-      "ev_draw_normal",
       "ev_draw_post",
       "ev_draw_pre",
       "ev_end_of_path",
@@ -19122,8 +19809,6 @@ var require_gml = __commonJS(function(exports, module) {
       "ev_mouse_wheel_down",
       "ev_mouse_wheel_up",
       "ev_no_button",
-      "ev_no_more_health",
-      "ev_no_more_lives",
       "ev_other",
       "ev_outside",
       "ev_outside_view0",
@@ -19134,20 +19819,15 @@ var require_gml = __commonJS(function(exports, module) {
       "ev_outside_view5",
       "ev_outside_view6",
       "ev_outside_view7",
-      "ev_pre_create",
-      "ev_push_notification",
       "ev_right_button",
       "ev_right_press",
       "ev_right_release",
       "ev_room_end",
       "ev_room_start",
-      "ev_social",
       "ev_step",
       "ev_step_begin",
       "ev_step_end",
       "ev_step_normal",
-      "ev_system_event",
-      "ev_trigger",
       "ev_user0",
       "ev_user1",
       "ev_user10",
@@ -19164,38 +19844,23 @@ var require_gml = __commonJS(function(exports, module) {
       "ev_user7",
       "ev_user8",
       "ev_user9",
-      "ev_web_async",
-      "ev_web_cloud",
-      "ev_web_iap",
-      "ev_web_image_load",
-      "ev_web_networking",
-      "ev_web_sound_load",
-      "ev_web_steam",
-      "fa_archive",
       "fa_bottom",
       "fa_center",
-      "fa_directory",
-      "fa_hidden",
       "fa_left",
       "fa_middle",
-      "fa_none",
-      "fa_readonly",
       "fa_right",
-      "fa_sysfile",
       "fa_top",
+      "fa_none",
+      "fa_archive",
+      "fa_directory",
+      "fa_hidden",
+      "fa_readonly",
+      "fa_sysfile",
       "fa_volumeid",
       "false",
-      "frameSizeX",
-      "frameSizeY",
       "gamespeed_fps",
       "gamespeed_microseconds",
       "global",
-      "glowColor",
-      "glowColour",
-      "glowEnabled",
-      "glowEnabled",
-      "glowEnd",
-      "glowStart",
       "gp_axis_acceleration_x",
       "gp_axis_acceleration_y",
       "gp_axis_acceleration_z",
@@ -19278,11 +19943,8 @@ var require_gml = __commonJS(function(exports, module) {
       "layerelementtype_tile",
       "layerelementtype_tilemap",
       "layerelementtype_undefined",
-      "leaderboard_type_number",
-      "leaderboard_type_time_mins_secs",
       "lighttype_dir",
       "lighttype_point",
-      "lineSpacing",
       "m_axisx",
       "m_axisx_gui",
       "m_axisy",
@@ -19341,9 +20003,6 @@ var require_gml = __commonJS(function(exports, module) {
       "nineslice_stretch",
       "nineslice_top",
       "noone",
-      "of_challenge_lose",
-      "of_challenge_tie",
-      "of_challenge_win",
       "os_android",
       "os_gdk",
       "os_gxgames",
@@ -19354,26 +20013,14 @@ var require_gml = __commonJS(function(exports, module) {
       "os_permission_denied",
       "os_permission_denied_dont_request",
       "os_permission_granted",
-      "os_ps3",
       "os_ps4",
       "os_ps5",
-      "os_psvita",
       "os_switch",
       "os_tvos",
       "os_unknown",
-      "os_uwp",
-      "os_win8native",
       "os_windows",
-      "os_winphone",
-      "os_xboxone",
       "os_xboxseriesxs",
       "other",
-      "outlineColor",
-      "outlineColour",
-      "outlineDist",
-      "outlineEnabled",
-      "outlineEnabled",
-      "paragraphSpacing",
       "path_action_continue",
       "path_action_restart",
       "path_action_reverse",
@@ -19461,7 +20108,6 @@ var require_gml = __commonJS(function(exports, module) {
       "pt_shape_square",
       "pt_shape_star",
       "rollback_chat_message",
-      "rollback_connect_error",
       "rollback_connect_info",
       "rollback_connected_to_peer",
       "rollback_connection_rejected",
@@ -19512,11 +20158,6 @@ var require_gml = __commonJS(function(exports, module) {
       "seqtracktype_spriteframes",
       "seqtracktype_string",
       "seqtracktype_text",
-      "shadowColor",
-      "shadowColour",
-      "shadowOffsetX",
-      "shadowOffsetY",
-      "shadowSoftness",
       "sprite_add_ext_error_cancelled",
       "sprite_add_ext_error_decompressfailed",
       "sprite_add_ext_error_loadfailed",
@@ -19540,21 +20181,21 @@ var require_gml = __commonJS(function(exports, module) {
       "tf_anisotropic",
       "tf_linear",
       "tf_point",
-      "thickness",
       "tile_flip",
       "tile_index_mask",
       "tile_mirror",
       "tile_rotate",
-      "time_source_expire_after",
-      "time_source_expire_nearest",
-      "time_source_game",
+      "tileset_get_name",
       "time_source_global",
-      "time_source_state_active",
+      "time_source_game",
+      "time_source_units_seconds",
+      "time_source_units_frames",
+      "time_source_expire_nearest",
+      "time_source_expire_after",
       "time_source_state_initial",
+      "time_source_state_active",
       "time_source_state_paused",
       "time_source_state_stopped",
-      "time_source_units_frames",
-      "time_source_units_seconds",
       "timezone_local",
       "timezone_utc",
       "tm_countvsyncs",
@@ -19645,14 +20286,107 @@ var require_gml = __commonJS(function(exports, module) {
       "vk_space",
       "vk_subtract",
       "vk_tab",
-      "vk_up",
+      "vk_up"
+    ];
+    const LANGUAGE_INSTANCE_VARIABLES = [
+      "x",
+      "y",
+      "xprevious",
+      "yprevious",
+      "xstart",
+      "ystart",
+      "hspeed",
+      "vspeed",
+      "direction",
+      "drawn_by_sequence",
+      "event_number",
+      "event_object",
+      "event_type",
+      "speed",
+      "friction",
+      "gravity",
+      "gravity_direction",
+      "path_index",
+      "path_position",
+      "path_positionprevious",
+      "path_speed",
+      "path_scale",
+      "path_orientation",
+      "path_endaction",
+      "object_index",
+      "id",
+      "image_alpha",
+      "image_angle",
+      "image_blend",
+      "image_index",
+      "image_number",
+      "image_speed",
+      "image_xscale",
+      "image_yscale",
+      "in_collision_tree",
+      "in_sequence",
+      "solid",
+      "persistent",
+      "mask_index",
+      "depth",
+      "visible",
+      "layer",
+      "instance_count",
+      "instance_id",
+      "alarm",
+      "timeline_index",
+      "timeline_position",
+      "timeline_speed",
+      "timeline_running",
+      "timeline_loop",
+      "sprite_index",
+      "sprite_width",
+      "sprite_height",
+      "sprite_xoffset",
+      "sprite_yoffset",
+      "bbox_left",
+      "bbox_right",
+      "bbox_top",
+      "bbox_bottom",
+      "phy_rotation",
+      "phy_position_x",
+      "phy_position_y",
+      "phy_angular_velocity",
+      "phy_linear_velocity_x",
+      "phy_linear_velocity_y",
+      "phy_speed_x",
+      "phy_speed_y",
+      "phy_speed",
+      "phy_angular_damping",
+      "phy_linear_damping",
+      "phy_bullet",
+      "phy_fixed_rotation",
+      "phy_active",
+      "phy_mass",
+      "phy_inertia",
+      "phy_com_x",
+      "phy_com_y",
+      "phy_dynamic",
+      "phy_kinematic",
+      "phy_sleeping",
+      "phy_collision_points",
+      "phy_collision_x",
+      "phy_collision_y",
+      "phy_col_normal_x",
+      "phy_col_normal_y",
+      "phy_position_xprevious",
+      "phy_position_yprevious",
+      "player_id",
+      "player_local",
+      "player_avatar_url",
+      "player_avatar_sprite",
+      "player_user_id",
+      "player_type",
+      "sequence_instance"
+    ];
+    const LANGUAGE_GLOBAL_VARIABLES = [
       "wallpaper_config",
       "wallpaper_subscription_data",
-      "wrap"
-    ];
-    const LANGUAGE_VARIABLES = [
-      "alarm",
-      "application_surface",
       "argument",
       "argument0",
       "argument1",
@@ -19671,191 +20405,423 @@ var require_gml = __commonJS(function(exports, module) {
       "argument14",
       "argument15",
       "argument_count",
-      "async_load",
-      "background_color",
-      "background_colour",
-      "background_showcolor",
-      "background_showcolour",
-      "bbox_bottom",
-      "bbox_left",
-      "bbox_right",
-      "bbox_top",
-      "browser_height",
-      "browser_width",
-      "colour?ColourTrack",
-      "current_day",
-      "current_hour",
-      "current_minute",
-      "current_month",
-      "current_second",
-      "current_time",
-      "current_weekday",
-      "current_year",
-      "cursor_sprite",
       "debug_mode",
-      "delta_time",
-      "depth",
-      "direction",
       "display_aa",
-      "drawn_by_sequence",
-      "event_action",
-      "event_data",
-      "event_number",
-      "event_object",
-      "event_type",
       "font_texture_page_size",
       "fps",
       "fps_real",
-      "friction",
-      "game_display_name",
-      "game_id",
-      "game_project_name",
-      "game_save_id",
-      "gravity",
-      "gravity_direction",
+      "current_time",
+      "current_year",
+      "current_month",
+      "current_day",
+      "current_weekday",
+      "current_hour",
+      "current_minute",
+      "current_second",
+      "room",
+      "room_first",
+      "room_last",
+      "room_width",
+      "room_height",
+      "room_caption",
+      "room_persistent",
+      "score",
+      "lives",
       "health",
-      "hspeed",
-      "iap_data",
-      "id",
-      "image_alpha",
-      "image_angle",
-      "image_blend",
-      "image_index",
-      "image_number",
-      "image_speed",
-      "image_xscale",
-      "image_yscale",
-      "in_collision_tree",
-      "in_sequence",
-      "instance_count",
-      "instance_id",
+      "application_surface",
       "keyboard_key",
       "keyboard_lastchar",
       "keyboard_lastkey",
       "keyboard_string",
-      "layer",
-      "lives",
-      "longMessage",
-      "managed",
-      "mask_index",
-      "message",
-      "mouse_button",
-      "mouse_lastbutton",
       "mouse_x",
       "mouse_y",
-      "object_index",
-      "os_browser",
-      "os_device",
-      "os_type",
-      "os_version",
-      "path_endaction",
-      "path_index",
-      "path_orientation",
-      "path_position",
-      "path_positionprevious",
-      "path_scale",
-      "path_speed",
-      "persistent",
-      "phy_active",
-      "phy_angular_damping",
-      "phy_angular_velocity",
-      "phy_bullet",
-      "phy_col_normal_x",
-      "phy_col_normal_y",
-      "phy_collision_points",
-      "phy_collision_x",
-      "phy_collision_y",
-      "phy_com_x",
-      "phy_com_y",
-      "phy_dynamic",
-      "phy_fixed_rotation",
-      "phy_inertia",
-      "phy_kinematic",
-      "phy_linear_damping",
-      "phy_linear_velocity_x",
-      "phy_linear_velocity_y",
-      "phy_mass",
-      "phy_position_x",
-      "phy_position_xprevious",
-      "phy_position_y",
-      "phy_position_yprevious",
-      "phy_rotation",
-      "phy_sleeping",
-      "phy_speed",
-      "phy_speed_x",
-      "phy_speed_y",
-      "player_avatar_sprite",
-      "player_avatar_url",
-      "player_id",
-      "player_local",
-      "player_type",
-      "player_user_id",
+      "mouse_button",
+      "mouse_lastbutton",
+      "cursor_sprite",
+      "view_enabled",
+      "view_current",
+      "view_visible",
+      "view_xview",
+      "view_yview",
+      "view_wview",
+      "view_hview",
+      "view_xport",
+      "view_yport",
+      "view_wport",
+      "view_hport",
+      "view_hborder",
+      "view_vborder",
+      "view_hspeed",
+      "view_vspeed",
+      "view_object",
+      "view_surface_id",
+      "view_camera",
+      "game_display_name",
+      "game_project_name",
+      "game_save_id",
+      "working_directory",
+      "temp_directory",
       "program_directory",
-      "rollback_api_server",
-      "rollback_confirmed_frame",
+      "browser_width",
+      "browser_height",
+      "os_type",
+      "os_device",
+      "os_browser",
+      "os_version",
+      "async_load",
+      "delta_time",
+      "webgl_enabled",
+      "event_data",
+      "managed",
       "rollback_current_frame",
       "rollback_event_id",
       "rollback_event_param",
       "rollback_game_running",
-      "room",
-      "room_first",
-      "room_height",
-      "room_last",
-      "room_persistent",
-      "room_speed",
-      "room_width",
-      "score",
-      "script",
-      "sequence_instance",
-      "solid",
-      "speed",
-      "sprite_height",
-      "sprite_index",
-      "sprite_width",
-      "sprite_xoffset",
-      "sprite_yoffset",
-      "stacktrace",
-      "temp_directory",
-      "timeline_index",
-      "timeline_loop",
-      "timeline_position",
-      "timeline_running",
-      "timeline_speed",
-      "view_camera",
-      "view_current",
-      "view_enabled",
-      "view_hport",
-      "view_surface_id",
-      "view_visible",
-      "view_wport",
-      "view_xport",
-      "view_yport",
-      "visible",
-      "vspeed",
-      "webgl_enabled",
-      "working_directory",
-      "x",
-      "xprevious",
-      "xstart",
-      "y",
-      "yprevious",
-      "ystart"
+      "rollback_confirmed_frame",
+      "rollback_api_server"
     ];
-    return {
-      name: "GML",
-      case_insensitive: false,
+    const LANGUAGE_VARIABLES = LANGUAGE_GLOBAL_VARIABLES.concat(LANGUAGE_INSTANCE_VARIABLES);
+    const VALID_IDENTIFIER_RE = /[a-zA-Z_][a-zA-Z0-9_]*/;
+    const DOT_ACCESSOR_RE = /(\s*)\.(\s*)\b/;
+    const EXPRESSION = [];
+    const COMMENT_LINE = hljs.COMMENT("//", /$/);
+    const JSDOC_TYPE_PARAM_RE = /{ *[a-zA-Z_][a-zA-Z0-9_\.<>\|]* *} */;
+    const JSDOC_ANNOTATIONS = [
+      {
+        match: /@((desc(ription)?)|ignore|pure|deprecated|(func(tion)?))\b/,
+        scope: "doctag"
+      },
+      {
+        match: [
+          /@(self|context) +/,
+          VALID_IDENTIFIER_RE
+        ],
+        scope: {
+          1: "doctag",
+          2: "type"
+        }
+      },
+      {
+        match: [
+          /(@return)s? */,
+          JSDOC_TYPE_PARAM_RE
+        ],
+        scope: {
+          1: "doctag",
+          2: "type"
+        }
+      },
+      {
+        match: [
+          /@((param(eter)?)|arg(ument)?) */,
+          JSDOC_TYPE_PARAM_RE,
+          /\[?/,
+          VALID_IDENTIFIER_RE,
+          /(( *=[^\n]+?)?\])? *?/
+        ],
+        scope: {
+          1: "doctag",
+          2: "type",
+          3: "params",
+          4: "params",
+          5: "params"
+        }
+      }
+    ];
+    const COMMENT_JSDOC = {
+      begin: /\/\/\//,
+      end: /$/,
+      contains: JSDOC_ANNOTATIONS
+    };
+    const COMMENT_BLOCK_JSDOC = {
+      begin: /\/\*\*/,
+      end: /\*\//,
+      contains: JSDOC_ANNOTATIONS
+    };
+    const COMMENT = {
+      scope: "comment",
+      variants: [
+        COMMENT_JSDOC,
+        COMMENT_BLOCK_JSDOC,
+        COMMENT_LINE,
+        hljs.C_BLOCK_COMMENT_MODE
+      ]
+    };
+    const STRING_SUBSTITUTION = {
+      begin: /{/,
+      end: /}/,
+      beginScope: "punctuation",
+      endScope: "punctuation",
+      scope: "subst",
+      contains: EXPRESSION
+    };
+    const STRING_NUMERICAL_SUBSTITUTION = {
+      match: [
+        /{/,
+        /[0-9]+/,
+        /}/
+      ],
+      scope: {
+        1: "subst",
+        2: "number",
+        3: "subst"
+      }
+    };
+    const STRING_ESCAPE = {
+      scope: "char.escape",
+      variants: [
+        { match: /\\u[a-fA-F0-9]{1,6}/ },
+        { match: /\\\S/ }
+      ]
+    };
+    const STRING = {
+      scope: "string",
+      variants: [
+        {
+          begin: /\$"/,
+          end: /"/,
+          illegal: /\n/,
+          contains: [
+            STRING_ESCAPE,
+            STRING_SUBSTITUTION
+          ]
+        },
+        {
+          begin: /@'/,
+          end: /'/,
+          contains: [STRING_NUMERICAL_SUBSTITUTION]
+        },
+        {
+          begin: /@"/,
+          end: /"/,
+          contains: [STRING_NUMERICAL_SUBSTITUTION]
+        },
+        {
+          begin: /"/,
+          end: /"/,
+          illegal: /\n/,
+          contains: [
+            STRING_ESCAPE,
+            STRING_NUMERICAL_SUBSTITUTION
+          ]
+        }
+      ]
+    };
+    const NUMBER = {
+      scope: "number",
+      variants: [
+        { match: /(\B|^)\$[0-9a-fA-F][0-9a-fA-F_]*/ },
+        { match: /(\B|^)#[0-9a-fA-F]{6}/ },
+        { match: /\b0x[0-9a-fA-F_]+/ },
+        { match: /\b0b[01_]+/ },
+        { match: /\b[0-9][0-9_]*\.[0-9][0-9_]*/ },
+        { match: /\b[0-9][0-9_]*\.?/ }
+      ]
+    };
+    const COMMENT_LINE_INNER = {
+      match: /[^\n]+/,
+      scope: "comment"
+    };
+    const PROP_ACCESS = [
+      {
+        match: [
+          DOT_ACCESSOR_RE,
+          VALID_IDENTIFIER_RE,
+          /\s*\(/
+        ],
+        scope: {
+          2: "title.function.invoke"
+        }
+      },
+      {
+        match: [
+          DOT_ACCESSOR_RE,
+          LANGUAGE_INSTANCE_VARIABLES.join("|")
+        ],
+        scope: {
+          2: "variable.language"
+        }
+      },
+      {
+        match: [
+          DOT_ACCESSOR_RE,
+          VALID_IDENTIFIER_RE
+        ],
+        scope: {
+          2: "property"
+        }
+      }
+    ];
+    const FUNCTION_CALL = {
+      match: [
+        VALID_IDENTIFIER_RE,
+        /\s*/,
+        /\(/
+      ],
+      scope: {
+        1: "title.function.invoke"
+      }
+    };
+    const USER_ASSET_CONSTANT = {
+      scope: "variable.constant",
+      match: /(?:spr_|obj_)[a-zA-Z0-9_]+/
+    };
+    const DS_MAP_ACCESS = {
+      match: /\[\?/
+    };
+    const TERNARY = {
+      begin: /\?/,
+      end: /:/,
+      contains: EXPRESSION
+    };
+    const SWITCH_CASE = {
+      begin: [
+        /case/,
+        /\s+/
+      ],
+      end: /:/,
+      scope: {
+        1: "keyword"
+      },
+      contains: EXPRESSION
+    };
+    const STRUCT_LITERAL_MEMBER = {
+      match: [
+        /\b/,
+        VALID_IDENTIFIER_RE,
+        /\s*:/
+      ],
+      scope: {
+        2: "variable"
+      }
+    };
+    const FUNCTION_DECLARATION = {
+      match: [
+        /function/,
+        /\s+/,
+        VALID_IDENTIFIER_RE,
+        /\s*\(/
+      ],
+      scope: {
+        1: "keyword",
+        3: "title.function"
+      }
+    };
+    const ENUM_DEFINITION = {
+      begin: [
+        /enum/,
+        /\s+/,
+        VALID_IDENTIFIER_RE,
+        /\s*{/
+      ],
+      end: /}/,
+      scope: {
+        1: "keyword",
+        3: "variable.constant"
+      },
+      contains: [
+        COMMENT,
+        {
+          begin: [
+            VALID_IDENTIFIER_RE,
+            /\s*=\s*/
+          ],
+          end: /,|$|}/,
+          scope: {
+            1: "variable.constant"
+          },
+          contains: [NUMBER]
+        },
+        {
+          match: VALID_IDENTIFIER_RE,
+          scope: "variable.constant"
+        }
+      ]
+    };
+    EXPRESSION.push(STRING, DS_MAP_ACCESS, TERNARY, PROP_ACCESS, NUMBER, FUNCTION_CALL, USER_ASSET_CONSTANT, {
+      match: VALID_IDENTIFIER_RE,
       keywords: {
         keyword: KEYWORDS,
-        built_in: BUILT_INS,
-        symbol: SYMBOLS,
+        literal: LITERALS,
+        "title.function": BUILT_IN_FUNCTIONS,
+        "variable.language": LANGUAGE_VARIABLES
+      }
+    });
+    const PREPROCESSOR = {
+      end: /$/,
+      variants: [
+        {
+          begin: [
+            /#macro/,
+            /\s+/,
+            VALID_IDENTIFIER_RE,
+            /:/,
+            VALID_IDENTIFIER_RE
+          ],
+          scope: {
+            1: "meta",
+            3: "variable.constant",
+            4: "punctuation",
+            5: "variable.constant"
+          },
+          contains: [
+            ...EXPRESSION,
+            COMMENT,
+            {
+              match: /\\\n/
+            }
+          ]
+        },
+        {
+          begin: [
+            /#macro/,
+            /\s+/,
+            VALID_IDENTIFIER_RE
+          ],
+          scope: {
+            1: "meta",
+            3: "variable.constant"
+          },
+          contains: [
+            ...EXPRESSION,
+            COMMENT,
+            {
+              match: /\\\n/
+            }
+          ]
+        },
+        {
+          begin: /#(end)?region\b/,
+          beginScope: "meta",
+          contains: [COMMENT_LINE_INNER]
+        }
+      ]
+    };
+    return {
+      name: "GML",
+      keywords: {
+        keyword: KEYWORDS,
+        literal: LITERALS,
+        "title.function": BUILT_IN_FUNCTIONS,
         "variable.language": LANGUAGE_VARIABLES
       },
       contains: [
-        hljs.C_LINE_COMMENT_MODE,
-        hljs.C_BLOCK_COMMENT_MODE,
-        hljs.APOS_STRING_MODE,
-        hljs.QUOTE_STRING_MODE,
-        hljs.C_NUMBER_MODE
+        COMMENT,
+        PREPROCESSOR,
+        NUMBER,
+        STRING,
+        ENUM_DEFINITION,
+        SWITCH_CASE,
+        {
+          beginKeywords: KEYWORDS.join(" ")
+        },
+        DS_MAP_ACCESS,
+        TERNARY,
+        STRUCT_LITERAL_MEMBER,
+        FUNCTION_DECLARATION,
+        FUNCTION_CALL,
+        USER_ASSET_CONSTANT,
+        PROP_ACCESS
       ]
     };
   }
@@ -19865,6 +20831,7 @@ var require_gml = __commonJS(function(exports, module) {
 // node_modules/highlight.js/lib/languages/go.js
 var require_go = __commonJS(function(exports, module) {
   function go(hljs) {
+    const regex = hljs.regex;
     const LITERALS = [
       "true",
       "false",
@@ -19874,12 +20841,15 @@ var require_go = __commonJS(function(exports, module) {
     const BUILT_INS = [
       "append",
       "cap",
+      "clear",
       "close",
       "complex",
       "copy",
       "imag",
       "len",
       "make",
+      "max",
+      "min",
       "new",
       "panic",
       "print",
@@ -19889,8 +20859,10 @@ var require_go = __commonJS(function(exports, module) {
       "delete"
     ];
     const TYPES = [
+      "any",
       "bool",
       "byte",
+      "comparable",
       "complex64",
       "complex128",
       "error",
@@ -19943,6 +20915,18 @@ var require_go = __commonJS(function(exports, module) {
       literal: LITERALS,
       built_in: BUILT_INS
     };
+    const PARAMS = {
+      scope: "params",
+      begin: /\(/,
+      end: /\)/,
+      endsParent: true,
+      keywords: KEYWORDS,
+      illegal: /["']/
+    };
+    const RECEIVER = hljs.inherit(PARAMS, {
+      begin: regex.concat(/\(/, regex.lookahead(/[^)]+\)\s*(?!func\b)[a-zA-Z_]\w*\s*\(/)),
+      endsParent: false
+    });
     return {
       name: "Go",
       aliases: ["golang"],
@@ -20000,15 +20984,9 @@ var require_go = __commonJS(function(exports, module) {
           end: "\\s*(\\{|$)",
           excludeEnd: true,
           contains: [
+            RECEIVER,
             hljs.TITLE_MODE,
-            {
-              className: "params",
-              begin: /\(/,
-              end: /\)/,
-              endsParent: true,
-              keywords: KEYWORDS,
-              illegal: /["']/
-            }
+            PARAMS
           ]
         }
       ]
@@ -20536,6 +21514,60 @@ var require_groovy = __commonJS(function(exports, module) {
 // node_modules/highlight.js/lib/languages/haml.js
 var require_haml = __commonJS(function(exports, module) {
   function haml(hljs) {
+    const SELECTOR_ID = {
+      scope: "selector-id",
+      match: /#[\w-]+/
+    };
+    const SELECTOR_CLASS = {
+      scope: "selector-class",
+      match: /\.[\w-]+/
+    };
+    const RUBY_HASH_ATTRS = {
+      begin: /\{/,
+      end: /\}/,
+      contains: [
+        {
+          begin: /:\w+\s*=>/,
+          end: /,\s+/,
+          returnBegin: true,
+          endsWithParent: true,
+          contains: [
+            {
+              scope: "attr",
+              match: /:\w+/
+            },
+            hljs.APOS_STRING_MODE,
+            hljs.QUOTE_STRING_MODE,
+            {
+              match: /\w+/
+            }
+          ]
+        }
+      ]
+    };
+    const HTML_ATTRS = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [
+        {
+          begin: /\w+\s*=/,
+          end: /\s+/,
+          returnBegin: true,
+          endsWithParent: true,
+          contains: [
+            {
+              scope: "attr",
+              match: /\w+/
+            },
+            hljs.APOS_STRING_MODE,
+            hljs.QUOTE_STRING_MODE,
+            {
+              match: /\w+/
+            }
+          ]
+        }
+      ]
+    };
     return {
       name: "HAML",
       case_insensitive: true,
@@ -20561,64 +21593,20 @@ var require_haml = __commonJS(function(exports, module) {
               className: "selector-tag",
               begin: "\\w+"
             },
-            {
-              className: "selector-id",
-              begin: "#[\\w-]+"
-            },
-            {
-              className: "selector-class",
-              begin: "\\.[\\w-]+"
-            },
-            {
-              begin: /\{\s*/,
-              end: /\s*\}/,
-              contains: [
-                {
-                  begin: ":\\w+\\s*=>",
-                  end: ",\\s+",
-                  returnBegin: true,
-                  endsWithParent: true,
-                  contains: [
-                    {
-                      className: "attr",
-                      begin: ":\\w+"
-                    },
-                    hljs.APOS_STRING_MODE,
-                    hljs.QUOTE_STRING_MODE,
-                    {
-                      begin: "\\w+",
-                      relevance: 0
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              begin: "\\(\\s*",
-              end: "\\s*\\)",
-              excludeEnd: true,
-              contains: [
-                {
-                  begin: "\\w+\\s*=",
-                  end: "\\s+",
-                  returnBegin: true,
-                  endsWithParent: true,
-                  contains: [
-                    {
-                      className: "attr",
-                      begin: "\\w+",
-                      relevance: 0
-                    },
-                    hljs.APOS_STRING_MODE,
-                    hljs.QUOTE_STRING_MODE,
-                    {
-                      begin: "\\w+",
-                      relevance: 0
-                    }
-                  ]
-                }
-              ]
-            }
+            SELECTOR_ID,
+            SELECTOR_CLASS,
+            RUBY_HASH_ATTRS,
+            HTML_ATTRS
+          ]
+        },
+        {
+          scope: "tag",
+          begin: /^\s*(?=[.#][\w-])/,
+          contains: [
+            SELECTOR_ID,
+            SELECTOR_CLASS,
+            RUBY_HASH_ATTRS,
+            HTML_ATTRS
           ]
         },
         { begin: "^\\s*[=~]\\s*" },
@@ -21064,26 +22052,25 @@ var require_haxe = __commonJS(function(exports, module) {
           keywords: { keyword: "if else elseif end error" }
         },
         {
-          className: "type",
-          begin: /:[ \t]*/,
-          end: /[^A-Za-z0-9_ \t\->]/,
-          excludeBegin: true,
-          excludeEnd: true,
-          relevance: 0
+          match: [
+            /:/,
+            /[ \t]*/,
+            "(?!(?:true|false|null)\\b)" + IDENT_RE
+          ],
+          scope: {
+            3: "type"
+          }
         },
         {
-          className: "type",
-          begin: /:[ \t]*/,
-          end: /\W/,
-          excludeBegin: true,
-          excludeEnd: true
-        },
-        {
-          className: "type",
-          beginKeywords: "new",
-          end: /\W/,
-          excludeBegin: true,
-          excludeEnd: true
+          match: [
+            /\bnew\b/,
+            /\s+/,
+            IDENT_RE + "(?:\\." + IDENT_RE + ")*"
+          ],
+          scope: {
+            1: "keyword",
+            3: "type"
+          }
         },
         {
           className: "title.class",
@@ -21444,12 +22431,25 @@ var require_inform7 = __commonJS(function(exports, module) {
 var require_ini = __commonJS(function(exports, module) {
   function ini(hljs) {
     const regex = hljs.regex;
+    function VALUE_BOUNDARY_CALLBACK(matchdata, response) {
+      if (matchdata.index > 0) {
+        const charBeforeMatch = matchdata.input[matchdata.index - 1];
+        if (/[\w.]/.test(charBeforeMatch)) {
+          response.ignoreMatch();
+          return;
+        }
+      }
+      const nextTwo = matchdata.input.slice(matchdata.index + matchdata[0].length, matchdata.index + matchdata[0].length + 2);
+      if (/^\.\d$/.test(nextTwo)) {
+        response.ignoreMatch();
+      }
+    }
     const NUMBERS = {
-      className: "number",
+      scope: "number",
       relevance: 0,
       variants: [
-        { begin: /([+-]+)?[\d]+_[\d_]+/ },
-        { begin: hljs.NUMBER_RE }
+        { begin: /([+-]+)?[\d]+_[\d_]+/, "on:begin": VALUE_BOUNDARY_CALLBACK },
+        { begin: hljs.NUMBER_RE, "on:begin": VALUE_BOUNDARY_CALLBACK }
       ]
     };
     const COMMENTS = hljs.COMMENT();
@@ -21897,7 +22897,7 @@ var require_java = __commonJS(function(exports, module) {
     const regex = hljs.regex;
     const JAVA_IDENT_RE = "[À-ʸa-zA-Z_$][À-ʸa-zA-Z_$0-9]*";
     const ARRAY_BRACKETS_OPTIONAL_RE = "(?:(?:\\s*\\[\\s*])+)?";
-    const SIMPLE_TYPE_RE = JAVA_IDENT_RE + "<@@@>" + ARRAY_BRACKETS_OPTIONAL_RE;
+    const SIMPLE_TYPE_RE = JAVA_IDENT_RE + "(?:\\." + JAVA_IDENT_RE + ")*<@@@>" + ARRAY_BRACKETS_OPTIONAL_RE;
     const WILDCARD_TYPE_RE = "\\?(?:\\s+(?:extends|super)\\s+" + SIMPLE_TYPE_RE + ")?";
     const TYPE_ARG_RE = "(?:" + WILDCARD_TYPE_RE + "|" + SIMPLE_TYPE_RE + ")";
     const TYPE_ARGS_OPTIONAL_RE = recurRegex("(?:\\s*<\\s*" + TYPE_ARG_RE + "(?:\\s*,\\s*" + TYPE_ARG_RE + ")*\\s*>)?", /<@@@>/g, 2);
@@ -22270,7 +23270,7 @@ var require_javascript = __commonJS(function(exports, module) {
       isTrulyOpeningTag: (match, response) => {
         const afterMatchIndex = match[0].length + match.index;
         const nextChar = match.input[afterMatchIndex];
-        if (nextChar === "<" || nextChar === ",") {
+        if (nextChar === "<" || nextChar === "," || nextChar === "[") {
           response.ignoreMatch();
           return;
         }
@@ -22412,6 +23412,7 @@ var require_javascript = __commonJS(function(exports, module) {
         hljs.C_LINE_COMMENT_MODE
       ]
     };
+    const VALUE_START_RE = "(" + hljs.RE_STARTERS_RE + "|\\b(case|return|throw)\\b)\\s*";
     const SUBST_INTERNALS = [
       hljs.APOS_STRING_MODE,
       hljs.QUOTE_STRING_MODE,
@@ -22427,7 +23428,15 @@ var require_javascript = __commonJS(function(exports, module) {
       end: /\}/,
       keywords: KEYWORDS$1,
       contains: [
-        "self"
+        "self",
+        COMMENT,
+        { match: /\+\+|--/, skip: true },
+        {
+          begin: regex.concat(VALUE_START_RE, /(?=\/)/),
+          end: /(?=\S)/,
+          keywords: "return throw case",
+          contains: [COMMENT, hljs.inherit(hljs.REGEXP_MODE, { endsParent: true })]
+        }
       ].concat(SUBST_INTERNALS)
     });
     const SUBST_AND_COMMENTS = [].concat(COMMENT, SUBST.contains);
@@ -22482,8 +23491,8 @@ var require_javascript = __commonJS(function(exports, module) {
     };
     const CLASS_REFERENCE = {
       relevance: 0,
-      match: regex.either(/\bJSON/, /\b[A-Z][a-z]+([A-Z][a-z]*|\d)*/, /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/, /\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),
-      className: "title.class",
+      match: regex.either(/\bJSON/, /\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/, /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/, /\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),
+      scope: "title.class",
       keywords: {
         _: [
           ...TYPES,
@@ -22493,9 +23502,9 @@ var require_javascript = __commonJS(function(exports, module) {
     };
     const USE_STRICT = {
       label: "use_strict",
-      className: "meta",
+      scope: "meta",
       relevance: 10,
-      begin: /^\s*['"]use (strict|asm)['"]/
+      match: /^[^\S\r\n\u2028\u2029]*['"]use (strict|asm)['"]/
     };
     const FUNCTION_DEFINITION = {
       variants: [
@@ -22590,7 +23599,7 @@ var require_javascript = __commonJS(function(exports, module) {
       name: "JavaScript",
       aliases: ["js", "jsx", "mjs", "cjs"],
       keywords: KEYWORDS$1,
-      exports: { PARAMS_CONTAINS, CLASS_REFERENCE },
+      exports: { PARAMS_CONTAINS, CLASS_REFERENCE, TEMPLATE_STRING },
       illegal: /#(?![$_A-Za-z])/,
       contains: [
         hljs.SHEBANG({
@@ -22616,7 +23625,7 @@ var require_javascript = __commonJS(function(exports, module) {
         },
         FUNCTION_VARIABLE,
         {
-          begin: "(" + hljs.RE_STARTERS_RE + "|\\b(case|return|throw)\\b)\\s*",
+          begin: VALUE_START_RE,
           keywords: "return throw case",
           relevance: 0,
           contains: [
@@ -23215,24 +24224,6 @@ var require_julia_repl = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/kotlin.js
 var require_kotlin = __commonJS(function(exports, module) {
-  var decimalDigits = "[0-9](_*[0-9])*";
-  var frac = `\\.(${decimalDigits})`;
-  var hexDigits = "[0-9a-fA-F](_*[0-9a-fA-F])*";
-  var NUMERIC = {
-    className: "number",
-    variants: [
-      { begin: `(\\b(${decimalDigits})((${frac})|\\.)?|(${frac}))` + `[eE][+-]?(${decimalDigits})[fFdD]?\\b` },
-      { begin: `\\b(${decimalDigits})((${frac})[fFdD]?\\b|\\.([fFdD]\\b)?)` },
-      { begin: `(${frac})[fFdD]?\\b` },
-      { begin: `\\b(${decimalDigits})[fFdD]\\b` },
-      { begin: `\\b0[xX]((${hexDigits})\\.?|(${hexDigits})?\\.(${hexDigits}))` + `[pP][+-]?(${decimalDigits})[fFdD]?\\b` },
-      { begin: "\\b(0|[1-9](_*[0-9])*)[lL]?\\b" },
-      { begin: `\\b0[xX](${hexDigits})[lL]?\\b` },
-      { begin: "\\b0(_*[0-7])*[lL]?\\b" },
-      { begin: "\\b0[bB][01](_*[01])*[lL]?\\b" }
-    ],
-    relevance: 0
-  };
   function kotlin(hljs) {
     const KEYWORDS = {
       keyword: "abstract as val var vararg get set class object open private protected public noinline " + "crossinline dynamic final enum if else do while for when throw try catch finally " + "import package is in fun override companion reified inline lateinit init " + "interface annotation data sealed internal infix operator out by constructor super " + "tailrec where const inner suspend typealias external expect actual",
@@ -23311,7 +24302,20 @@ var require_kotlin = __commonJS(function(exports, module) {
         }
       ]
     };
-    const KOTLIN_NUMBER_MODE = NUMERIC;
+    const decimalDigits = "[0-9](_*[0-9])*";
+    const fractional = `\\.(${decimalDigits})`;
+    const KOTLIN_NUMBER_MODE = {
+      scope: "number",
+      variants: [
+        { match: `(\\b(${decimalDigits})((${fractional})|\\.)?|(${fractional}))` + `[eE][+-]?(${decimalDigits})[fF]?\\b` },
+        { match: `\\b(${decimalDigits})((${fractional})[fF]?\\b|\\.([fF]\\b)?)` },
+        { match: `(${fractional})[fF]?\\b` },
+        { match: `\\b(${decimalDigits})[fF]\\b` },
+        { match: /\b(0|[1-9](_*[0-9])*)[uU]?L?\b/ },
+        { match: /\b0[xX]([0-9a-fA-F](_*[0-9a-fA-F])*)[uU]?L?\b/ },
+        { match: /\b0[bB][01](_*[01])*[uU]?L?\b/ }
+      ]
+    };
     const KOTLIN_NESTED_COMMENT = hljs.COMMENT("/\\*", "\\*/", { contains: [hljs.C_BLOCK_COMMENT_MODE] });
     const KOTLIN_PAREN_TYPE = { variants: [
       {
@@ -23961,7 +24965,64 @@ var require_leaf = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/less.js
 var require_less = __commonJS(function(exports, module) {
+  var ESCAPE_RE = "\\\\(?:" + "[\\da-fA-F]{6}(?=[\\da-fA-F])" + "|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?" + "|[^\\da-fA-F\\r\\n]" + ")";
+  var SELECTOR_IDENT_RE = (first, rest) => "(?:" + first + "|" + ESCAPE_RE + ")(?:" + rest + "|" + ESCAPE_RE + ")*";
+  var CSS_LENGTH_UNITS = [
+    "svmin",
+    "svmax",
+    "lvmin",
+    "lvmax",
+    "dvmin",
+    "dvmax",
+    "cqmin",
+    "cqmax",
+    "vmin",
+    "vmax",
+    "dpcm",
+    "dppx",
+    "grad",
+    "turn",
+    "svw",
+    "svh",
+    "svi",
+    "svb",
+    "lvw",
+    "lvh",
+    "lvi",
+    "lvb",
+    "dvw",
+    "dvh",
+    "dvi",
+    "dvb",
+    "cqw",
+    "cqh",
+    "cqi",
+    "cqb",
+    "rem",
+    "dpi",
+    "kHz",
+    "deg",
+    "rad",
+    "em",
+    "ex",
+    "ch",
+    "vw",
+    "vh",
+    "vi",
+    "vb",
+    "cm",
+    "mm",
+    "in",
+    "pt",
+    "pc",
+    "px",
+    "Hz",
+    "ms",
+    "%",
+    "s"
+  ];
   var MODES = (hljs) => {
+    const regex = hljs.regex;
     return {
       IMPORTANT: {
         scope: "meta",
@@ -23980,6 +25041,21 @@ var require_less = __commonJS(function(exports, module) {
         className: "built_in",
         begin: /[\w-]+(?=\()/
       },
+      URL_FUNCTION: {
+        begin: [/\b(?:url|data-uri)\b/, /\(/],
+        beginScope: { 1: "built_in" },
+        end: /\)|\n/,
+        endsWithParent: true,
+        contains: [
+          hljs.APOS_STRING_MODE,
+          hljs.QUOTE_STRING_MODE,
+          {
+            scope: "string",
+            begin: /[^)\s,'"{}]/,
+            end: /(?=[)\s'"{}])/
+          }
+        ]
+      },
       ATTRIBUTE_SELECTOR_MODE: {
         scope: "selector-attr",
         begin: /\[/,
@@ -23992,12 +25068,22 @@ var require_less = __commonJS(function(exports, module) {
       },
       CSS_NUMBER_MODE: {
         scope: "number",
-        begin: hljs.NUMBER_RE + "(" + "%|em|ex|ch|rem" + "|vw|vh|vmin|vmax" + "|cm|mm|in|pt|pc|px" + "|deg|grad|rad|turn" + "|s|ms" + "|Hz|kHz" + "|dpi|dpcm|dppx" + ")?",
+        begin: regex.concat(hljs.NUMBER_RE, regex.optional(regex.either(...CSS_LENGTH_UNITS)))
+      },
+      CSS_IDENTIFIER: {
+        match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
         relevance: 0
       },
       CSS_VARIABLE: {
-        className: "attr",
-        begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+        scope: "attr",
+        match: /--[A-Za-z0-9_-]+/
+      },
+      KEYFRAME_POSITION: {
+        match: [
+          /(?:^|[\s,{}])/,
+          /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+        ],
+        scope: { 2: "selector-tag" }
       }
     };
   };
@@ -24123,10 +25209,62 @@ var require_less = __commonJS(function(exports, module) {
     "foreignObject",
     "clipPath"
   ];
+  var FONT_FEATURE_AT_RULES = [
+    "annotation",
+    "character-variant",
+    "font-feature-values",
+    "ornaments",
+    "styleset",
+    "stylistic",
+    "swash"
+  ];
+  var FONT_FEATURE_AT_RULE = (hljs, { lineBounded = false } = {}) => ({
+    begin: hljs.regex.either(/@font-feature-values(?=["'])/, hljs.regex.concat(/@/, "(?:" + FONT_FEATURE_AT_RULES.join("|") + ")", /(?!\s*[:(])(?=[\s{]|\/\*|$)/)),
+    beginScope: "keyword",
+    end: lineBounded ? /(?=[{;}\r\n]|$)/ : /(?=[{;}])/,
+    contains: [
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      hljs.C_BLOCK_COMMENT_MODE,
+      hljs.C_LINE_COMMENT_MODE
+    ]
+  });
   var TAGS = [
     ...HTML_TAGS,
     ...SVG_TAGS
   ];
+  var SCOPE_AT_RULE = (hljs, modes, {
+    lineComments = false,
+    selectorInterpolation
+  } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_-]", "[a-zA-Z0-9_-]");
+    const id = SELECTOR_IDENT_RE("[a-zA-Z0-9_-]", "[a-zA-Z0-9_-]");
+    const selectorGroup = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [
+        ...comments,
+        modes.ATTRIBUTE_SELECTOR_MODE,
+        ...selectorInterpolation ? [selectorInterpolation] : [],
+        { match: regex.concat(/\./, ident), scope: "selector-class" },
+        { match: regex.concat(/#/, id), scope: "selector-id" },
+        {
+          match: regex.concat(/::?/, "(?:" + PSEUDO_SELECTORS.join("|") + ")", /(?![\w-])/),
+          scope: "selector-pseudo"
+        },
+        "self"
+      ]
+    };
+    return {
+      begin: /@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,
+      beginScope: "keyword",
+      end: /(?=[{};])/,
+      keywords: { $pattern: /[a-z-]+/, keyword: "to" },
+      contains: [...comments, selectorGroup]
+    };
+  };
   var MEDIA_FEATURES = [
     "any-hover",
     "any-pointer",
@@ -24138,6 +25276,7 @@ var require_less = __commonJS(function(exports, module) {
     "device-height",
     "device-width",
     "display-mode",
+    "dynamic-range",
     "forced-colors",
     "grid",
     "height",
@@ -24150,12 +25289,14 @@ var require_less = __commonJS(function(exports, module) {
     "pointer",
     "prefers-color-scheme",
     "prefers-contrast",
+    "prefers-reduced-data",
     "prefers-reduced-motion",
     "prefers-reduced-transparency",
     "resolution",
     "scan",
     "scripting",
     "update",
+    "video-dynamic-range",
     "width",
     "min-width",
     "max-width",
@@ -24223,7 +25364,15 @@ var require_less = __commonJS(function(exports, module) {
     "visited",
     "where"
   ].sort().reverse();
+  var DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+    "checkmark",
+    "details-content",
+    "file-selector-button",
+    "picker",
+    "picker-icon"
+  ];
   var PSEUDO_ELEMENTS = [
+    ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
     "after",
     "backdrop",
     "before",
@@ -24232,12 +25381,21 @@ var require_less = __commonJS(function(exports, module) {
     "first-letter",
     "first-line",
     "grammar-error",
+    "highlight",
     "marker",
     "part",
     "placeholder",
+    "search-text",
     "selection",
     "slotted",
-    "spelling-error"
+    "spelling-error",
+    "target-text",
+    "view-transition",
+    "view-transition-group",
+    "view-transition-group-children",
+    "view-transition-image-pair",
+    "view-transition-old",
+    "view-transition-new"
   ].sort().reverse();
   var ATTRIBUTES = [
     "accent-color",
@@ -24247,6 +25405,7 @@ var require_less = __commonJS(function(exports, module) {
     "alignment-baseline",
     "all",
     "anchor-name",
+    "anchor-scope",
     "animation",
     "animation-composition",
     "animation-delay",
@@ -24619,6 +25778,10 @@ var require_less = __commonJS(function(exports, module) {
     "pointer-events",
     "position",
     "position-anchor",
+    "position-area",
+    "position-try",
+    "position-try-fallbacks",
+    "position-try-order",
     "position-visibility",
     "print-color-adjust",
     "quotes",
@@ -24737,7 +25900,10 @@ var require_less = __commonJS(function(exports, module) {
     "view-timeline-axis",
     "view-timeline-inset",
     "view-timeline-name",
+    "view-transition-class",
+    "view-transition-group",
     "view-transition-name",
+    "view-transition-scope",
     "visibility",
     "voice-balance",
     "voice-duration",
@@ -24761,6 +25927,54 @@ var require_less = __commonJS(function(exports, module) {
     "z-index",
     "zoom"
   ].sort().reverse();
+  var COUNTER_STYLE_DESCRIPTORS = [
+    "additive-symbols",
+    "fallback",
+    "negative",
+    "pad",
+    "prefix",
+    "range",
+    "speak-as",
+    "suffix",
+    "symbols",
+    "system"
+  ];
+  var COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_\\u0080-\\uffff-]", "[a-zA-Z0-9_\\u0080-\\uffff-]");
+    const values = [
+      ...comments,
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      modes.CSS_NUMBER_MODE,
+      modes.FUNCTION_DISPATCH
+    ];
+    const parameters = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [...values, "self"]
+    };
+    return {
+      begin: regex.concat(/@counter-style/, regex.lookahead(regex.concat(trivia, "+", ident, trivia, "*", /\{/))),
+      beginScope: "keyword",
+      end: /\}/,
+      contains: [
+        ...comments,
+        {
+          begin: [
+            /(?:^|[\s;{])/,
+            regex.either(...COUNTER_STYLE_DESCRIPTORS),
+            regex.lookahead(regex.concat(trivia, "*", /:/))
+          ],
+          beginScope: { 2: "attribute" },
+          end: /(?=[;}])/,
+          contains: [...values, parameters]
+        }
+      ]
+    };
+  };
   var PSEUDO_SELECTORS = PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
   function less(hljs) {
     const modes = MODES(hljs);
@@ -24768,6 +25982,7 @@ var require_less = __commonJS(function(exports, module) {
     const AT_MODIFIERS = "and or not only";
     const IDENT_RE = "[\\w-]+";
     const INTERP_IDENT_RE = "(" + IDENT_RE + "|@\\{" + IDENT_RE + "\\})";
+    const INTERP_SELECTOR_RE = "(" + SELECTOR_IDENT_RE("[\\w-]", "[\\w-]") + "|@\\{" + IDENT_RE + "\\})";
     const RULES = [];
     const VALUE_MODES = [];
     const STRING_MODE = function(c) {
@@ -24795,21 +26010,20 @@ var require_less = __commonJS(function(exports, module) {
       keywords: AT_KEYWORDS,
       relevance: 0
     };
-    VALUE_MODES.push(hljs.C_LINE_COMMENT_MODE, hljs.C_BLOCK_COMMENT_MODE, STRING_MODE("'"), STRING_MODE('"'), modes.CSS_NUMBER_MODE, {
-      begin: "(url|data-uri)\\(",
-      starts: {
-        className: "string",
-        end: "[\\)\\n]",
-        excludeEnd: true
-      }
-    }, modes.UNICODE_RANGE, modes.HEXCOLOR, PARENS_MODE, IDENT_MODE("variable", "@@?" + IDENT_RE, 10), IDENT_MODE("variable", "@\\{" + IDENT_RE + "\\}"), IDENT_MODE("built_in", "~?`[^`]*?`"), {
+    VALUE_MODES.push(hljs.C_LINE_COMMENT_MODE, hljs.C_BLOCK_COMMENT_MODE, STRING_MODE("'"), STRING_MODE('"'), modes.CSS_NUMBER_MODE, modes.URL_FUNCTION, modes.UNICODE_RANGE, modes.HEXCOLOR, PARENS_MODE, IDENT_MODE("variable", "@@?" + IDENT_RE, 10), IDENT_MODE("variable", "@\\{" + IDENT_RE + "\\}"), IDENT_MODE("built_in", "~?`[^`]*?`"), {
       className: "attribute",
       begin: IDENT_RE + "\\s*:",
       end: ":",
       returnBegin: true,
       excludeEnd: true
     }, modes.IMPORTANT, { beginKeywords: "and not" }, modes.FUNCTION_DISPATCH);
-    const VALUE_WITH_RULESETS = VALUE_MODES.concat({
+    RULES.push({
+      begin: /@property(?=\s+--)/,
+      beginScope: "keyword",
+      end: /\}/,
+      contains: VALUE_MODES
+    });
+    const VALUE_WITH_RULESETS = VALUE_MODES.concat(modes.CSS_IDENTIFIER, {
       begin: /\{/,
       end: /\}/,
       contains: RULES
@@ -24819,13 +26033,37 @@ var require_less = __commonJS(function(exports, module) {
       endsWithParent: true,
       contains: [{ beginKeywords: "and not" }].concat(VALUE_MODES)
     };
+    RULES.push(SCOPE_AT_RULE(hljs, modes, {
+      lineComments: true,
+      selectorInterpolation: {
+        match: "@\\{" + IDENT_RE + "\\}",
+        scope: "variable"
+      }
+    }));
+    const PROPERTY_VALUE_PARENS = {
+      begin: /\(/,
+      end: /\)/,
+      keywords: AT_KEYWORDS,
+      relevance: 0
+    };
+    const PROPERTY_VALUE_MODES = VALUE_MODES.map((mode) => mode === PARENS_MODE ? PROPERTY_VALUE_PARENS : mode);
+    PROPERTY_VALUE_MODES.push(modes.CSS_IDENTIFIER);
+    PROPERTY_VALUE_PARENS.contains = PROPERTY_VALUE_MODES;
+    RULES.push(COUNTER_STYLE_AT_RULE(hljs, modes, { lineComments: true }));
     const RULE_MODE = {
       begin: INTERP_IDENT_RE + "\\s*:",
       returnBegin: true,
       end: /[;}]/,
-      relevance: 0,
       contains: [
         { begin: /-(webkit|moz|ms|o)-/ },
+        {
+          scope: "attr",
+          begin: hljs.regex.concat(modes.CSS_VARIABLE.match, /(?=\s*:)/),
+          starts: {
+            endsWithParent: true,
+            contains: PROPERTY_VALUE_MODES
+          }
+        },
         modes.CSS_VARIABLE,
         {
           className: "attribute",
@@ -24835,14 +26073,14 @@ var require_less = __commonJS(function(exports, module) {
             endsWithParent: true,
             illegal: "[<=$]",
             relevance: 0,
-            contains: VALUE_MODES
+            contains: PROPERTY_VALUE_MODES
           }
         }
       ]
     };
     const AT_RULE_MODE = {
       className: "keyword",
-      begin: "@(import|media|charset|font-face|(-[a-z]+-)?keyframes|supports|document|namespace|page|viewport|host)\\b",
+      begin: "@(import|media|charset|font-face|(-[a-z]+-)?keyframes|supports|document|namespace|page|viewport|host|layer(?!\\s*[:(])(?=[\\s;{]|/\\*|$))\\b",
       starts: {
         end: "[;{}]",
         keywords: AT_KEYWORDS,
@@ -24893,8 +26131,8 @@ var require_less = __commonJS(function(exports, module) {
         },
         modes.CSS_NUMBER_MODE,
         IDENT_MODE("selector-tag", INTERP_IDENT_RE, 0),
-        IDENT_MODE("selector-id", "#" + INTERP_IDENT_RE),
-        IDENT_MODE("selector-class", "\\." + INTERP_IDENT_RE, 0),
+        IDENT_MODE("selector-id", "#" + INTERP_SELECTOR_RE),
+        IDENT_MODE("selector-class", "\\." + INTERP_SELECTOR_RE, 0),
         IDENT_MODE("selector-tag", "&", 0),
         modes.ATTRIBUTE_SELECTOR_MODE,
         {
@@ -24920,7 +26158,7 @@ var require_less = __commonJS(function(exports, module) {
       returnBegin: true,
       contains: [SELECTOR_MODE]
     };
-    RULES.push(hljs.C_LINE_COMMENT_MODE, hljs.C_BLOCK_COMMENT_MODE, AT_RULE_MODE, VAR_RULE_MODE, PSEUDO_SELECTOR_MODE, RULE_MODE, SELECTOR_MODE, MIXIN_GUARD_MODE, modes.FUNCTION_DISPATCH);
+    RULES.push(hljs.C_LINE_COMMENT_MODE, hljs.C_BLOCK_COMMENT_MODE, AT_RULE_MODE, FONT_FEATURE_AT_RULE(hljs), VAR_RULE_MODE, PSEUDO_SELECTOR_MODE, RULE_MODE, SELECTOR_MODE, MIXIN_GUARD_MODE, modes.FUNCTION_DISPATCH);
     return {
       name: "Less",
       case_insensitive: true,
@@ -25332,6 +26570,13 @@ var require_livescript = __commonJS(function(exports, module) {
       built_in: BUILT_INS.concat(LIVESCRIPT_BUILT_INS)
     };
     const JS_IDENT_RE = "[A-Za-z$_](?:-[0-9A-Za-z$_]|[0-9A-Za-z$_])*";
+    const BOUNDED_IDENT_RE = "(?:\\b[A-Za-z_]|\\$)(?:-[0-9A-Za-z$_]|[0-9A-Za-z$_]){0,63}";
+    const LS_STRING = `(?:"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*')`;
+    const LS_ATOM = `(?:[^()'"\\n]|` + LS_STRING + ")";
+    const parenGroup = (inner) => "\\((?:" + inner + ")*\\)";
+    const CALL1 = parenGroup(LS_ATOM);
+    const CALL2 = parenGroup(LS_ATOM + "|" + CALL1);
+    const PARAMS_RE = parenGroup(LS_ATOM + "|" + CALL2);
     const TITLE = hljs.inherit(hljs.TITLE_MODE, { begin: JS_IDENT_RE });
     const SUBST = {
       className: "subst",
@@ -25406,7 +26651,7 @@ var require_livescript = __commonJS(function(exports, module) {
             ]
           },
           {
-            begin: /\/(?![ *])(\\.|[^\\\n])*?\/[gim]*(?=\W)/
+            begin: /\/(?![ *])(?:[^\\\/\[\n]|\\.|\[(?:[^\\\]\[\n]|\\.)*\])*?\/[gim]*(?=\W)/
           }
         ]
       },
@@ -25463,7 +26708,7 @@ var require_livescript = __commonJS(function(exports, module) {
         hljs.HASH_COMMENT_MODE,
         SYMBOLS,
         {
-          className: "function",
+          scope: "function",
           contains: [
             TITLE,
             PARAMS
@@ -25471,22 +26716,22 @@ var require_livescript = __commonJS(function(exports, module) {
           returnBegin: true,
           variants: [
             {
-              begin: "(" + JS_IDENT_RE + "\\s*(?:=|:=)\\s*)?(\\(.*\\)\\s*)?\\B->\\*?",
+              begin: "(" + BOUNDED_IDENT_RE + "\\s*(?:=|:=)\\s*)?(" + PARAMS_RE + "\\s*)?\\B->\\*?",
               end: "->\\*?"
             },
             {
-              begin: "(" + JS_IDENT_RE + "\\s*(?:=|:=)\\s*)?!?(\\(.*\\)\\s*)?\\B[-~]{1,2}>\\*?",
+              begin: "(" + BOUNDED_IDENT_RE + "\\s*(?:=|:=)\\s*)?!?(" + PARAMS_RE + "\\s*)?\\B[-~]{1,2}>\\*?",
               end: "[-~]{1,2}>\\*?"
             },
             {
-              begin: "(" + JS_IDENT_RE + "\\s*(?:=|:=)\\s*)?(\\(.*\\)\\s*)?\\B!?[-~]{1,2}>\\*?",
+              begin: "(" + BOUNDED_IDENT_RE + "\\s*(?:=|:=)\\s*)?(" + PARAMS_RE + "\\s*)?\\B!?[-~]{1,2}>\\*?",
               end: "!?[-~]{1,2}>\\*?"
             }
           ]
         },
         CLASS_DEFINITION,
         {
-          begin: JS_IDENT_RE + ":",
+          begin: BOUNDED_IDENT_RE + ":",
           end: ":",
           returnBegin: true,
           returnEnd: true,
@@ -25526,9 +26771,9 @@ var require_llvm = __commonJS(function(exports, module) {
       relevance: 0
     };
     const LABEL = {
-      className: "symbol",
+      scope: "symbol",
       variants: [
-        { begin: /^\s*[a-z]+:/ }
+        { begin: /^[ \t]*[a-z]+:/ }
       ],
       relevance: 0
     };
@@ -33358,9 +34603,8 @@ var require_mipsasm = __commonJS(function(exports, module) {
       },
       contains: [
         {
-          className: "keyword",
-          begin: "\\b(" + "addi?u?|andi?|b(al)?|beql?|bgez(al)?l?|bgtzl?|blezl?|bltz(al)?l?|" + "bnel?|cl[oz]|divu?|ext|ins|j(al)?|jalr(\\.hb)?|jr(\\.hb)?|lbu?|lhu?|" + "ll|lui|lw[lr]?|maddu?|mfhi|mflo|movn|movz|move|msubu?|mthi|mtlo|mul|" + "multu?|nop|nor|ori?|rotrv?|sb|sc|se[bh]|sh|sllv?|slti?u?|srav?|" + "srlv?|subu?|sw[lr]?|xori?|wsbh|" + "abs\\.[sd]|add\\.[sd]|alnv.ps|bc1[ft]l?|" + "c\\.(s?f|un|u?eq|[ou]lt|[ou]le|ngle?|seq|l[et]|ng[et])\\.[sd]|" + "(ceil|floor|round|trunc)\\.[lw]\\.[sd]|cfc1|cvt\\.d\\.[lsw]|" + "cvt\\.l\\.[dsw]|cvt\\.ps\\.s|cvt\\.s\\.[dlw]|cvt\\.s\\.p[lu]|cvt\\.w\\.[dls]|" + "div\\.[ds]|ldx?c1|luxc1|lwx?c1|madd\\.[sd]|mfc1|mov[fntz]?\\.[ds]|" + "msub\\.[sd]|mth?c1|mul\\.[ds]|neg\\.[ds]|nmadd\\.[ds]|nmsub\\.[ds]|" + "p[lu][lu]\\.ps|recip\\.fmt|r?sqrt\\.[ds]|sdx?c1|sub\\.[ds]|suxc1|" + "swx?c1|" + "break|cache|d?eret|[de]i|ehb|mfc0|mtc0|pause|prefx?|rdhwr|" + "rdpgpr|sdbbp|ssnop|synci?|syscall|teqi?|tgei?u?|tlb(p|r|w[ir])|" + "tlti?u?|tnei?|wait|wrpgpr" + ")",
-          end: "\\s"
+          scope: "keyword",
+          begin: "\\b(" + "addi?u?|andi?|b(al)?|beql?|bgez(al)?l?|bgtzl?|blezl?|bltz(al)?l?|" + "bnel?|cl[oz]|divu?|ext|ins|j(al)?|jalr(\\.hb)?|jr(\\.hb)?|lbu?|lhu?|" + "ll|lui|lw[lr]?|maddu?|mfhi|mflo|movn|movz|move|msubu?|mthi|mtlo|mul|" + "multu?|nop|nor|ori?|rotrv?|sb|sc|se[bh]|sh|sllv?|slti?u?|srav?|" + "srlv?|subu?|sw[lr]?|xori?|wsbh|" + "abs\\.[sd]|add\\.[sd]|alnv.ps|bc1[ft]l?|" + "c\\.(s?f|un|u?eq|[ou]lt|[ou]le|ngle?|seq|l[et]|ng[et])\\.[sd]|" + "(ceil|floor|round|trunc)\\.[lw]\\.[sd]|cfc1|cvt\\.d\\.[lsw]|" + "cvt\\.l\\.[dsw]|cvt\\.ps\\.s|cvt\\.s\\.[dlw]|cvt\\.s\\.p[lu]|cvt\\.w\\.[dls]|" + "div\\.[ds]|ldx?c1|luxc1|lwx?c1|madd\\.[sd]|mfc1|mov[fntz]?\\.[ds]|" + "msub\\.[sd]|mth?c1|mul\\.[ds]|neg\\.[ds]|nmadd\\.[ds]|nmsub\\.[ds]|" + "p[lu][lu]\\.ps|recip\\.fmt|r?sqrt\\.[ds]|sdx?c1|sub\\.[ds]|suxc1|" + "swx?c1|" + "break|cache|d?eret|[de]i|ehb|mfc0|mtc0|pause|prefx?|rdhwr|" + "rdpgpr|sdbbp|ssnop|synci?|syscall|teqi?|tgei?u?|tlb(p|r|w[ir])|" + "tlti?u?|tnei?|wait|wrpgpr" + ")" + "(?=\\s|$)"
         },
         hljs.COMMENT("[;#](?!\\s*$)", "$"),
         hljs.C_BLOCK_COMMENT_MODE,
@@ -33391,13 +34635,13 @@ var require_mipsasm = __commonJS(function(exports, module) {
           relevance: 0
         },
         {
-          className: "symbol",
+          scope: "symbol",
           variants: [
             {
-              begin: "^\\s*[a-z_\\.\\$][a-z0-9_\\.\\$]+:"
+              begin: /^[ \t]*[a-z_\.\$][a-z0-9_\.\$]+:/
             },
             {
-              begin: "^\\s*[0-9]+:"
+              begin: /^[ \t]*[0-9]+:/
             },
             {
               begin: "[0-9]+[bf]"
@@ -33680,7 +34924,7 @@ var require_perl = __commonJS(function(exports, module) {
     };
     const ATTR = {
       scope: "attr",
-      match: /\s+:\s*\w+(\s*\(.*?\))?/
+      match: /\s:\s*\w+(\s*\(.*?\))?/
     };
     const VAR = {
       scope: "variable",
@@ -33786,7 +35030,7 @@ var require_perl = __commonJS(function(exports, module) {
             relevance: 0
           },
           {
-            begin: "-?\\w+\\s*=>",
+            begin: "-?\\b\\w+\\s*=>",
             relevance: 0
           }
         ]
@@ -33825,9 +35069,9 @@ var require_perl = __commonJS(function(exports, module) {
         ]
       },
       {
-        className: "function",
+        scope: "function",
         beginKeywords: "sub method",
-        end: "(\\s*\\(.*?\\))?[;{]",
+        end: /(?:\([^()\n]*\))?[;{]/,
         excludeEnd: true,
         relevance: 5,
         contains: [hljs.TITLE_MODE, ATTR]
@@ -36174,6 +37418,232 @@ var require_ocaml = __commonJS(function(exports, module) {
   module.exports = ocaml;
 });
 
+// node_modules/highlight.js/lib/languages/odin.js
+var require_odin = __commonJS(function(exports, module) {
+  function odin(hljs) {
+    const LITERALS = [
+      "true",
+      "false",
+      "nil"
+    ];
+    const BUILT_INS = [
+      "abs",
+      "align_of",
+      "append",
+      "append_elem",
+      "append_elems",
+      "append_string",
+      "assert",
+      "assign_at",
+      "assign_at_elems",
+      "cap",
+      "clamp",
+      "complex",
+      "conj",
+      "copy",
+      "copy_from_string",
+      "copy_slice",
+      "delete",
+      "delete_dynamic_array",
+      "delete_map",
+      "delete_slice",
+      "ensure",
+      "imag",
+      "inject_at",
+      "inject_at_elems",
+      "len",
+      "make",
+      "make_dynamic_array",
+      "make_map",
+      "make_slice",
+      "map_entry",
+      "map_insert",
+      "map_upsert",
+      "max",
+      "min",
+      "new",
+      "new_clone",
+      "offset_of",
+      "offset_of_by_string",
+      "offset_of_member",
+      "offset_of_selector",
+      "ordered_remove",
+      "panic",
+      "pop",
+      "pop_front",
+      "pop_front_safe",
+      "pop_safe",
+      "quaternion",
+      "raw_data",
+      "raw_soa_footer_dynamic_array",
+      "raw_soa_footer_slice",
+      "real",
+      "remove_range",
+      "reserve",
+      "reserve_map",
+      "resize_dynamic_array",
+      "shrink_map",
+      "size_of",
+      "soa_unzip",
+      "soa_zip",
+      "swizzle",
+      "type_info_of",
+      "type_of",
+      "typeid_of",
+      "unimplemented",
+      "unordered_remove"
+    ];
+    const TYPES = [
+      "Maybe",
+      "Objc_Block",
+      "any",
+      "b16",
+      "b32",
+      "b64",
+      "b8",
+      "bool",
+      "byte",
+      "complex128",
+      "complex32",
+      "complex64",
+      "cstring",
+      "f16",
+      "f16be",
+      "f16le",
+      "f32",
+      "f32be",
+      "f32le",
+      "f64",
+      "f64be",
+      "f64le",
+      "i128",
+      "i128be",
+      "i128le",
+      "i16",
+      "i16be",
+      "i16le",
+      "i32",
+      "i32be",
+      "i32le",
+      "i64",
+      "i64be",
+      "i64le",
+      "i8",
+      "int",
+      "matrix",
+      "quaternion128",
+      "quaternion256",
+      "quaternion64",
+      "rawptr",
+      "rune",
+      "string",
+      "typeid",
+      "u128",
+      "u128be",
+      "u128le",
+      "u16",
+      "u16be",
+      "u16le",
+      "u32",
+      "u32be",
+      "u32le",
+      "u64",
+      "u64be",
+      "u64le",
+      "u8",
+      "uint",
+      "uintptr"
+    ];
+    const KEYWORDS = [
+      "asm",
+      "auto_cast",
+      "break",
+      "case",
+      "cast",
+      "context",
+      "continue",
+      "defer",
+      "distinct",
+      "do",
+      "dynamic",
+      "else",
+      "enum",
+      "fallthrough",
+      "for",
+      "foreign",
+      "if",
+      "import",
+      "in",
+      "map",
+      "matrix",
+      "not_in",
+      "or_else",
+      "or_return",
+      "package",
+      "proc",
+      "return",
+      "struct",
+      "switch",
+      "transmute",
+      "type",
+      "union",
+      "using",
+      "when",
+      "where"
+    ];
+    return {
+      name: "Odin",
+      aliases: ["odinlang"],
+      keywords: {
+        keyword: KEYWORDS,
+        type: TYPES,
+        literal: LITERALS,
+        built_in: BUILT_INS
+      },
+      contains: [
+        hljs.C_LINE_COMMENT_MODE,
+        hljs.C_BLOCK_COMMENT_MODE,
+        {
+          scope: "string",
+          variants: [
+            hljs.QUOTE_STRING_MODE,
+            {
+              begin: /`/,
+              end: /`/
+            }
+          ]
+        },
+        {
+          scope: "string",
+          match: /'(?:\\(?:.|[0Uux][0-9A-Fa-f]{1,6})|[^\n\r'\\])'/
+        },
+        {
+          scope: "number",
+          variants: [
+            { match: /\b0b[01_]+\b/ },
+            { match: /\b0o[0-7_]+\b/ },
+            { match: /\b0x[\dA-F_a-f]+\b/ },
+            { match: /\b\d+(?:\.\d*)?(?:[eE][+-]?\d+)?[ijk]?\b/ },
+            { match: /-\.\d(_?\d)*([eE][+-]?\d+)?i?/ }
+          ]
+        },
+        {
+          match: [
+            /\b[A-Za-z_]\w*/,
+            /\s*::\s*/,
+            /\bproc\b/
+          ],
+          scope: {
+            1: "title.function",
+            3: "keyword"
+          }
+        }
+      ]
+    };
+  }
+  module.exports = odin;
+});
+
 // node_modules/highlight.js/lib/languages/openscad.js
 var require_openscad = __commonJS(function(exports, module) {
   function openscad(hljs) {
@@ -36250,10 +37720,214 @@ var require_oxygene = __commonJS(function(exports, module) {
   function oxygene(hljs) {
     const OXYGENE_KEYWORDS = {
       $pattern: /\.?\w+/,
-      keyword: "abstract add and array as asc aspect assembly async begin break block by case class concat const copy constructor continue " + "create default delegate desc distinct div do downto dynamic each else empty end ensure enum equals event except exit extension external false " + "final finalize finalizer finally flags for forward from function future global group has if implementation implements implies in index inherited " + "inline interface into invariants is iterator join locked locking loop matching method mod module namespace nested new nil not notify nullable of " + "old on operator or order out override parallel params partial pinned private procedure property protected public queryable raise read readonly " + "record reintroduce remove repeat require result reverse sealed select self sequence set shl shr skip static step soft take then to true try tuple " + "type union unit unsafe until uses using var virtual raises volatile where while with write xor yield await mapped deprecated stdcall cdecl pascal " + "register safecall overload library platform reference packed strict published autoreleasepool selector strong weak unretained"
+      keyword: [
+        "abstract",
+        "add",
+        "and",
+        "array",
+        "as",
+        "asc",
+        "asm",
+        "aspect",
+        "assembly",
+        "async",
+        "autoreleasepool",
+        "await",
+        "begin",
+        "block",
+        "break",
+        "by",
+        "case",
+        "cdecl",
+        "class",
+        "const",
+        "constructor",
+        "continue",
+        "copy",
+        "create",
+        "default",
+        "delegate",
+        "deprecated",
+        "desc",
+        "destructor",
+        "dimension",
+        "distinct",
+        "div",
+        "do",
+        "downto",
+        "dynamic",
+        "each",
+        "else",
+        "empty",
+        "end",
+        "ensure",
+        "enum",
+        "equals",
+        "event",
+        "except",
+        "exit",
+        "extension",
+        "external",
+        "false",
+        "field",
+        "final",
+        "finalization",
+        "finalize",
+        "finalizer",
+        "finally",
+        "flags",
+        "for",
+        "forward",
+        "from",
+        "function",
+        "future",
+        "global",
+        "goto",
+        "group",
+        "has",
+        "helper",
+        "if",
+        "implementation",
+        "implements",
+        "implies",
+        "in",
+        "index",
+        "inherited",
+        "initialization",
+        "inline",
+        "interface",
+        "into",
+        "invariants",
+        "is",
+        "iterator",
+        "join",
+        "lazy",
+        "library",
+        "lifetimestrategy",
+        "locked",
+        "locking",
+        "loop",
+        "mapped",
+        "matching",
+        "method",
+        "mod",
+        "module",
+        "namespace",
+        "nested",
+        "new",
+        "nil",
+        "not",
+        "notify",
+        "nullable",
+        "of",
+        "old",
+        "on",
+        "operator",
+        "optional",
+        "or",
+        "order",
+        "otherwise",
+        "out",
+        "overload",
+        "override",
+        "packed",
+        "parallel",
+        "param",
+        "params",
+        "partial",
+        "pascal",
+        "pinned",
+        "platform",
+        "private",
+        "procedure",
+        "property",
+        "protected",
+        "public",
+        "published",
+        "queryable",
+        "raise",
+        "raises",
+        "read",
+        "readonly",
+        "record",
+        "reference",
+        "register",
+        "reintroduce",
+        "remove",
+        "repeat",
+        "require",
+        "required",
+        "result",
+        "reverse",
+        "safecall",
+        "sealed",
+        "select",
+        "selector",
+        "self",
+        "sequence",
+        "set",
+        "shl",
+        "shr",
+        "skip",
+        "soft",
+        "static",
+        "stdcall",
+        "step",
+        "strict",
+        "strong",
+        "take",
+        "then",
+        "to",
+        "true",
+        "try",
+        "tuple",
+        "type",
+        "unconstrained",
+        "unit",
+        "unmanaged",
+        "unretained",
+        "unsafe",
+        "until",
+        "uses",
+        "using",
+        "var",
+        "virtual",
+        "volatile",
+        "weak",
+        "where",
+        "while",
+        "with",
+        "write",
+        "xor",
+        "yield"
+      ]
     };
     const CURLY_COMMENT = hljs.COMMENT(/\{/, /\}/, { relevance: 0 });
     const PAREN_COMMENT = hljs.COMMENT("\\(\\*", "\\*\\)", { relevance: 10 });
+    const RAW_STRING = {
+      scope: "string",
+      beforeMatch: /(?:^|[^#])/,
+      match: /#+("+)(?!")[\s\S]*?\1(?!")/
+    };
+    const INTERPOLATED_DOUBLE_STRING = {
+      scope: "string",
+      begin: /\$"/,
+      end: /"/,
+      contains: [{ match: /""/ }]
+    };
+    const INTERPOLATED_SINGLE_STRING = {
+      scope: "string",
+      begin: /\$'/,
+      end: /'/,
+      contains: [{ match: /''/ }],
+      illegal: /\n/
+    };
+    const DOUBLE_STRING = {
+      scope: "string",
+      begin: /"/,
+      end: /"/,
+      contains: [{ match: /""/ }]
+    };
     const STRING = {
       className: "string",
       begin: "'",
@@ -36261,8 +37935,8 @@ var require_oxygene = __commonJS(function(exports, module) {
       contains: [{ begin: "''" }]
     };
     const CHAR_STRING = {
-      className: "string",
-      begin: "(#\\d+)+"
+      scope: "string",
+      match: /(#\d+|#\$[0-9a-fA-F]+)+/
     };
     const FUNCTION = {
       beginKeywords: "function constructor destructor procedure method",
@@ -36276,6 +37950,10 @@ var require_oxygene = __commonJS(function(exports, module) {
           end: "\\)",
           keywords: OXYGENE_KEYWORDS,
           contains: [
+            RAW_STRING,
+            INTERPOLATED_DOUBLE_STRING,
+            INTERPOLATED_SINGLE_STRING,
+            DOUBLE_STRING,
             STRING,
             CHAR_STRING
           ]
@@ -36293,11 +37971,15 @@ var require_oxygene = __commonJS(function(exports, module) {
       name: "Oxygene",
       case_insensitive: true,
       keywords: OXYGENE_KEYWORDS,
-      illegal: '("|\\$[G-Zg-z]|\\/\\*|</|=>|->)',
+      illegal: /(\$[G-Zg-z]|\/\*|<\/|=>|->)/,
       contains: [
         CURLY_COMMENT,
         PAREN_COMMENT,
         hljs.C_LINE_COMMENT_MODE,
+        RAW_STRING,
+        INTERPOLATED_DOUBLE_STRING,
+        INTERPOLATED_SINGLE_STRING,
+        DOUBLE_STRING,
         STRING,
         CHAR_STRING,
         hljs.NUMBER_MODE,
@@ -36622,6 +38304,9 @@ var require_php = __commonJS(function(exports, module) {
       scope: "variable",
       match: "\\$+" + IDENT_RE
     };
+    const LINE_COMMENT_END = /$|(?=\?>)/;
+    const C_LINE_COMMENT_MODE = hljs.COMMENT("//", LINE_COMMENT_END);
+    const HASH_COMMENT_MODE = hljs.COMMENT("#", LINE_COMMENT_END);
     const PREPROCESSOR = {
       scope: "meta",
       variants: [
@@ -36966,8 +38651,8 @@ var require_php = __commonJS(function(exports, module) {
         VARIABLE,
         LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
         hljs.C_BLOCK_COMMENT_MODE,
-        hljs.C_LINE_COMMENT_MODE,
-        hljs.HASH_COMMENT_MODE,
+        C_LINE_COMMENT_MODE,
+        HASH_COMMENT_MODE,
         STRING,
         NUMBER,
         CONSTRUCTOR_CALL
@@ -36990,8 +38675,8 @@ var require_php = __commonJS(function(exports, module) {
       NAMED_ARGUMENT,
       LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
       hljs.C_BLOCK_COMMENT_MODE,
-      hljs.C_LINE_COMMENT_MODE,
-      hljs.HASH_COMMENT_MODE,
+      C_LINE_COMMENT_MODE,
+      HASH_COMMENT_MODE,
       STRING,
       NUMBER,
       CONSTRUCTOR_CALL
@@ -37039,8 +38724,8 @@ var require_php = __commonJS(function(exports, module) {
       keywords: KEYWORDS,
       contains: [
         ATTRIBUTES,
-        hljs.HASH_COMMENT_MODE,
-        hljs.COMMENT("//", "$"),
+        HASH_COMMENT_MODE,
+        C_LINE_COMMENT_MODE,
         hljs.COMMENT("/\\*", "\\*/", { contains: [
           {
             scope: "doctag",
@@ -37109,8 +38794,8 @@ var require_php = __commonJS(function(exports, module) {
                 VARIABLE,
                 LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
                 hljs.C_BLOCK_COMMENT_MODE,
-                hljs.C_LINE_COMMENT_MODE,
-                hljs.HASH_COMMENT_MODE,
+                C_LINE_COMMENT_MODE,
+                HASH_COMMENT_MODE,
                 STRING,
                 NUMBER
               ]
@@ -37179,6 +38864,11 @@ var require_php_template = __commonJS(function(exports, module) {
             {
               begin: "/\\*",
               end: "\\*/",
+              skip: true
+            },
+            {
+              begin: /\/\/|#(?!\[)/,
+              end: /$|(?=\?>)/,
               skip: true
             },
             {
@@ -37454,12 +39144,15 @@ var require_powershell = __commonJS(function(exports, module) {
       begin: /@\B/,
       relevance: 0
     };
+    const TYPE_ATOM = /[\w., \t+]/;
+    const TYPE_INNER = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(TYPE_ATOM), /\]/);
+    const TYPE_NESTED = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(hljs.regex.either(TYPE_ATOM, TYPE_INNER)), /\]/);
+    const RETURN_TYPE = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(hljs.regex.either(TYPE_ATOM, TYPE_NESTED)), /\]/);
     const PS_METHODS = {
-      className: "function",
-      begin: /\[.*\]\s*[\w]+[ ]??\(/,
+      scope: "function",
+      begin: hljs.regex.concat(RETURN_TYPE, /\s*\w+ ?\(/),
       end: /$/,
       returnBegin: true,
-      relevance: 0,
       contains: [
         {
           className: "keyword",
@@ -38341,6 +40034,8 @@ var require_python = __commonJS(function(exports, module) {
   function python(hljs) {
     const regex = hljs.regex;
     const IDENT_RE = /[\p{XID_Start}_]\p{XID_Continue}*/u;
+    const MODULE_PATH = regex.concat(IDENT_RE, "(?:", /[ \t]*\.[ \t]*/, IDENT_RE, ")*");
+    const IMPORT_FROM = regex.concat(/[ \t]*/, regex.either(regex.concat(/(?:\.[ \t]*)*/, MODULE_PATH, /[ \t]+/), /(?:\.[ \t]*)+/), /import\b/);
     const RESERVED_WORDS = [
       "and",
       "as",
@@ -38484,8 +40179,16 @@ var require_python = __commonJS(function(exports, module) {
       type: TYPES
     };
     const PROMPT = {
-      className: "meta",
-      begin: /^(>>>|\.\.\.) /
+      variants: [
+        {
+          match: [/^[ \t]{0,40}/, />>> /],
+          scope: { 2: "meta" }
+        },
+        {
+          match: /^\.\.\. /,
+          scope: "meta"
+        }
+      ]
     };
     const SUBST = {
       className: "subst",
@@ -38494,9 +40197,38 @@ var require_python = __commonJS(function(exports, module) {
       keywords: KEYWORDS,
       illegal: /#/
     };
+    const FORMAT_SPEC = {
+      begin: /:/,
+      end: /(?=\})/,
+      contains: []
+    };
+    const BRACES = {
+      begin: /\{/,
+      end: /\}/,
+      keywords: KEYWORDS,
+      contains: []
+    };
+    const PARENS = {
+      begin: /\(/,
+      end: /\)/,
+      keywords: KEYWORDS,
+      contains: []
+    };
+    const BRACKETS = {
+      begin: /\[/,
+      end: /\]/,
+      keywords: KEYWORDS,
+      contains: []
+    };
     const LITERAL_BRACKET = {
       begin: /\{\{/,
       relevance: 0
+    };
+    const FSTRING_ESCAPE = {
+      begin: /\\[^{]/
+    };
+    const NAMED_UNICODE_ESCAPE = {
+      begin: /\\N\{[^{}\n]*\}/
     };
     const STRING = {
       className: "string",
@@ -38521,20 +40253,42 @@ var require_python = __commonJS(function(exports, module) {
           relevance: 10
         },
         {
-          begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])'''/,
+          begin: /[fFtT]'''/,
           end: /'''/,
           contains: [
-            hljs.BACKSLASH_ESCAPE,
+            NAMED_UNICODE_ESCAPE,
+            FSTRING_ESCAPE,
             PROMPT,
             LITERAL_BRACKET,
             SUBST
           ]
         },
         {
-          begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])"""/,
+          begin: /[fFtT]"""/,
           end: /"""/,
           contains: [
-            hljs.BACKSLASH_ESCAPE,
+            NAMED_UNICODE_ESCAPE,
+            FSTRING_ESCAPE,
+            PROMPT,
+            LITERAL_BRACKET,
+            SUBST
+          ]
+        },
+        {
+          begin: /([fFtT][rR]|[rR][fFtT])'''/,
+          end: /'''/,
+          contains: [
+            FSTRING_ESCAPE,
+            PROMPT,
+            LITERAL_BRACKET,
+            SUBST
+          ]
+        },
+        {
+          begin: /([fFtT][rR]|[rR][fFtT])"""/,
+          end: /"""/,
+          contains: [
+            FSTRING_ESCAPE,
             PROMPT,
             LITERAL_BRACKET,
             SUBST
@@ -38559,19 +40313,39 @@ var require_python = __commonJS(function(exports, module) {
           end: /"/
         },
         {
-          begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])'/,
+          begin: /[fFtT]'/,
           end: /'/,
           contains: [
-            hljs.BACKSLASH_ESCAPE,
+            NAMED_UNICODE_ESCAPE,
+            FSTRING_ESCAPE,
             LITERAL_BRACKET,
             SUBST
           ]
         },
         {
-          begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])"/,
+          begin: /[fFtT]"/,
           end: /"/,
           contains: [
-            hljs.BACKSLASH_ESCAPE,
+            NAMED_UNICODE_ESCAPE,
+            FSTRING_ESCAPE,
+            LITERAL_BRACKET,
+            SUBST
+          ]
+        },
+        {
+          begin: /([fFtT][rR]|[rR][fFtT])'/,
+          end: /'/,
+          contains: [
+            FSTRING_ESCAPE,
+            LITERAL_BRACKET,
+            SUBST
+          ]
+        },
+        {
+          begin: /([fFtT][rR]|[rR][fFtT])"/,
+          end: /"/,
+          contains: [
+            FSTRING_ESCAPE,
             LITERAL_BRACKET,
             SUBST
           ]
@@ -38650,7 +40424,15 @@ var require_python = __commonJS(function(exports, module) {
         }
       ]
     };
+    FORMAT_SPEC.contains = [SUBST, NUMBER];
+    PARENS.contains = ["self", BRACKETS, BRACES, STRING, NUMBER, PROMPT];
+    BRACKETS.contains = ["self", PARENS, BRACES, STRING, NUMBER, PROMPT];
+    BRACES.contains = ["self", PARENS, BRACKETS, STRING, NUMBER, PROMPT];
     SUBST.contains = [
+      FORMAT_SPEC,
+      PARENS,
+      BRACKETS,
+      BRACES,
       STRING,
       NUMBER,
       PROMPT
@@ -38677,6 +40459,32 @@ var require_python = __commonJS(function(exports, module) {
           relevance: 0
         },
         { match: /\bor\b/, scope: "keyword" },
+        {
+          begin: regex.either(/\bimport\b/, regex.concat(/\bfrom\b/, regex.lookahead(IMPORT_FROM))),
+          end: /$/,
+          keywords: "from import as",
+          contains: [hljs.HASH_COMMENT_MODE]
+        },
+        {
+          match: [
+            /\./,
+            IDENT_RE,
+            /(?=\s*\()/
+          ],
+          scope: {
+            2: "title.function.invoke"
+          }
+        },
+        {
+          match: [
+            /\./,
+            IDENT_RE,
+            /(?!\s*[\(\[])/
+          ],
+          scope: {
+            2: "property"
+          }
+        },
         STRING,
         COMMENT_TYPE,
         hljs.HASH_COMMENT_MODE,
@@ -38853,8 +40661,8 @@ var require_qml = __commonJS(function(exports, module) {
       keywords: KEYWORDS,
       contains: [
         {
-          className: "meta",
-          begin: /^\s*['"]use (strict|asm)['"]/
+          scope: "meta",
+          match: /^[^\S\r\n\u2028\u2029]*['"]use (strict|asm)['"]/
         },
         hljs.APOS_STRING_MODE,
         hljs.QUOTE_STRING_MODE,
@@ -38970,7 +40778,7 @@ var require_r = __commonJS(function(exports, module) {
                 scope: "variable",
                 variants: [
                   { match: IDENT_RE },
-                  { match: /`(?:\\.|[^`\\])+`/ }
+                  { match: /`(?:\\.|[^`\\]){1,1024}`/ }
                 ],
                 endsParent: true
               }
@@ -39631,6 +41439,10 @@ var require_rust = __commonJS(function(exports, module) {
       relevance: 0,
       begin: regex.concat(/\b/, /(?!(?:let|for|while|if|else|match)\b)/, IDENT_RE, regex.lookahead(/\s*\(/))
     };
+    const META_COMMENT = [
+      hljs.C_LINE_COMMENT_MODE,
+      hljs.COMMENT("/\\*", "\\*/", { contains: ["self"] })
+    ];
     const NUMBER_SUFFIX = "([ui](8|16|32|64|128|size)|f(16|32|64|128))?";
     const KEYWORDS = [
       "abstract",
@@ -39760,6 +41572,26 @@ var require_rust = __commonJS(function(exports, module) {
       "assert_ne!",
       "debug_assert_ne!"
     ];
+    const QUOTE_STRING = hljs.inherit(hljs.QUOTE_STRING_MODE, {
+      begin: /b?"/,
+      illegal: null
+    });
+    const RAW_STRING = hljs.END_SAME_AS_BEGIN({
+      scope: "string",
+      begin: /b?r(#{0,255})"/,
+      end: /"(#{0,255})/
+    });
+    const CHARACTER = {
+      scope: "string",
+      begin: /b?'/,
+      end: /'/,
+      contains: [
+        {
+          scope: "char.escape",
+          match: /\\('|"|\\|\w|x\w{2}|u\w{4}|U\w{8})/
+        }
+      ]
+    };
     const TYPES = [
       "i8",
       "i16",
@@ -39800,30 +41632,13 @@ var require_rust = __commonJS(function(exports, module) {
       contains: [
         hljs.C_LINE_COMMENT_MODE,
         hljs.COMMENT("/\\*", "\\*/", { contains: ["self"] }),
-        hljs.inherit(hljs.QUOTE_STRING_MODE, {
-          begin: /b?"/,
-          illegal: null
-        }),
+        QUOTE_STRING,
         {
           scope: "symbol",
           begin: /'[a-zA-Z_][a-zA-Z0-9_]*(?!')/
         },
-        {
-          scope: "string",
-          variants: [
-            { begin: /b?r(#*)"(.|\n)*?"\1(?!#)/ },
-            {
-              begin: /b?'/,
-              end: /'/,
-              contains: [
-                {
-                  scope: "char.escape",
-                  match: /\\('|"|\\|\w|x\w{2}|u\w{4}|U\w{8})/
-                }
-              ]
-            }
-          ]
-        },
+        RAW_STRING,
+        CHARACTER,
         {
           scope: "number",
           variants: [
@@ -39861,12 +41676,31 @@ var require_rust = __commonJS(function(exports, module) {
           begin: "#!?\\[",
           end: "\\]",
           contains: [
+            ...META_COMMENT,
+            QUOTE_STRING,
+            RAW_STRING,
+            CHARACTER,
             {
-              scope: "string",
-              begin: /"/,
-              end: /"/,
+              variants: [
+                {
+                  begin: /\(/,
+                  end: /\)/
+                },
+                {
+                  begin: /\[/,
+                  end: /\]/
+                },
+                {
+                  begin: /\{/,
+                  end: /\}/
+                }
+              ],
               contains: [
-                hljs.BACKSLASH_ESCAPE
+                "self",
+                ...META_COMMENT,
+                QUOTE_STRING,
+                RAW_STRING,
+                CHARACTER
               ]
             }
           ]
@@ -40844,7 +42678,7 @@ var require_scilab = __commonJS(function(exports, module) {
           ]
         },
         {
-          begin: "[a-zA-Z_][a-zA-Z_0-9]*[\\.']+",
+          begin: "\\b[a-zA-Z_][a-zA-Z_0-9]*[\\.']+",
           relevance: 0
         },
         {
@@ -40862,7 +42696,64 @@ var require_scilab = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/scss.js
 var require_scss = __commonJS(function(exports, module) {
+  var ESCAPE_RE = "\\\\(?:" + "[\\da-fA-F]{6}(?=[\\da-fA-F])" + "|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?" + "|[^\\da-fA-F\\r\\n]" + ")";
+  var SELECTOR_IDENT_RE = (first, rest) => "(?:" + first + "|" + ESCAPE_RE + ")(?:" + rest + "|" + ESCAPE_RE + ")*";
+  var CSS_LENGTH_UNITS = [
+    "svmin",
+    "svmax",
+    "lvmin",
+    "lvmax",
+    "dvmin",
+    "dvmax",
+    "cqmin",
+    "cqmax",
+    "vmin",
+    "vmax",
+    "dpcm",
+    "dppx",
+    "grad",
+    "turn",
+    "svw",
+    "svh",
+    "svi",
+    "svb",
+    "lvw",
+    "lvh",
+    "lvi",
+    "lvb",
+    "dvw",
+    "dvh",
+    "dvi",
+    "dvb",
+    "cqw",
+    "cqh",
+    "cqi",
+    "cqb",
+    "rem",
+    "dpi",
+    "kHz",
+    "deg",
+    "rad",
+    "em",
+    "ex",
+    "ch",
+    "vw",
+    "vh",
+    "vi",
+    "vb",
+    "cm",
+    "mm",
+    "in",
+    "pt",
+    "pc",
+    "px",
+    "Hz",
+    "ms",
+    "%",
+    "s"
+  ];
   var MODES = (hljs) => {
+    const regex = hljs.regex;
     return {
       IMPORTANT: {
         scope: "meta",
@@ -40881,6 +42772,21 @@ var require_scss = __commonJS(function(exports, module) {
         className: "built_in",
         begin: /[\w-]+(?=\()/
       },
+      URL_FUNCTION: {
+        begin: [/\b(?:url|data-uri)\b/, /\(/],
+        beginScope: { 1: "built_in" },
+        end: /\)|\n/,
+        endsWithParent: true,
+        contains: [
+          hljs.APOS_STRING_MODE,
+          hljs.QUOTE_STRING_MODE,
+          {
+            scope: "string",
+            begin: /[^)\s,'"{}]/,
+            end: /(?=[)\s'"{}])/
+          }
+        ]
+      },
       ATTRIBUTE_SELECTOR_MODE: {
         scope: "selector-attr",
         begin: /\[/,
@@ -40893,12 +42799,22 @@ var require_scss = __commonJS(function(exports, module) {
       },
       CSS_NUMBER_MODE: {
         scope: "number",
-        begin: hljs.NUMBER_RE + "(" + "%|em|ex|ch|rem" + "|vw|vh|vmin|vmax" + "|cm|mm|in|pt|pc|px" + "|deg|grad|rad|turn" + "|s|ms" + "|Hz|kHz" + "|dpi|dpcm|dppx" + ")?",
+        begin: regex.concat(hljs.NUMBER_RE, regex.optional(regex.either(...CSS_LENGTH_UNITS)))
+      },
+      CSS_IDENTIFIER: {
+        match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
         relevance: 0
       },
       CSS_VARIABLE: {
-        className: "attr",
-        begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+        scope: "attr",
+        match: /--[A-Za-z0-9_-]+/
+      },
+      KEYFRAME_POSITION: {
+        match: [
+          /(?:^|[\s,{}])/,
+          /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+        ],
+        scope: { 2: "selector-tag" }
       }
     };
   };
@@ -41028,6 +42944,38 @@ var require_scss = __commonJS(function(exports, module) {
     ...HTML_TAGS,
     ...SVG_TAGS
   ];
+  var SCOPE_AT_RULE = (hljs, modes, {
+    lineComments = false,
+    selectorInterpolation
+  } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_-]", "[a-zA-Z0-9_-]");
+    const id = SELECTOR_IDENT_RE("[a-zA-Z0-9_-]", "[a-zA-Z0-9_-]");
+    const selectorGroup = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [
+        ...comments,
+        modes.ATTRIBUTE_SELECTOR_MODE,
+        ...selectorInterpolation ? [selectorInterpolation] : [],
+        { match: regex.concat(/\./, ident), scope: "selector-class" },
+        { match: regex.concat(/#/, id), scope: "selector-id" },
+        {
+          match: regex.concat(/::?/, "(?:" + PSEUDO_SELECTORS.join("|") + ")", /(?![\w-])/),
+          scope: "selector-pseudo"
+        },
+        "self"
+      ]
+    };
+    return {
+      begin: /@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,
+      beginScope: "keyword",
+      end: /(?=[{};])/,
+      keywords: { $pattern: /[a-z-]+/, keyword: "to" },
+      contains: [...comments, selectorGroup]
+    };
+  };
   var MEDIA_FEATURES = [
     "any-hover",
     "any-pointer",
@@ -41039,6 +42987,7 @@ var require_scss = __commonJS(function(exports, module) {
     "device-height",
     "device-width",
     "display-mode",
+    "dynamic-range",
     "forced-colors",
     "grid",
     "height",
@@ -41051,12 +43000,14 @@ var require_scss = __commonJS(function(exports, module) {
     "pointer",
     "prefers-color-scheme",
     "prefers-contrast",
+    "prefers-reduced-data",
     "prefers-reduced-motion",
     "prefers-reduced-transparency",
     "resolution",
     "scan",
     "scripting",
     "update",
+    "video-dynamic-range",
     "width",
     "min-width",
     "max-width",
@@ -41124,7 +43075,15 @@ var require_scss = __commonJS(function(exports, module) {
     "visited",
     "where"
   ].sort().reverse();
+  var DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+    "checkmark",
+    "details-content",
+    "file-selector-button",
+    "picker",
+    "picker-icon"
+  ];
   var PSEUDO_ELEMENTS = [
+    ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
     "after",
     "backdrop",
     "before",
@@ -41133,12 +43092,21 @@ var require_scss = __commonJS(function(exports, module) {
     "first-letter",
     "first-line",
     "grammar-error",
+    "highlight",
     "marker",
     "part",
     "placeholder",
+    "search-text",
     "selection",
     "slotted",
-    "spelling-error"
+    "spelling-error",
+    "target-text",
+    "view-transition",
+    "view-transition-group",
+    "view-transition-group-children",
+    "view-transition-image-pair",
+    "view-transition-old",
+    "view-transition-new"
   ].sort().reverse();
   var ATTRIBUTES = [
     "accent-color",
@@ -41148,6 +43116,7 @@ var require_scss = __commonJS(function(exports, module) {
     "alignment-baseline",
     "all",
     "anchor-name",
+    "anchor-scope",
     "animation",
     "animation-composition",
     "animation-delay",
@@ -41520,6 +43489,10 @@ var require_scss = __commonJS(function(exports, module) {
     "pointer-events",
     "position",
     "position-anchor",
+    "position-area",
+    "position-try",
+    "position-try-fallbacks",
+    "position-try-order",
     "position-visibility",
     "print-color-adjust",
     "quotes",
@@ -41638,7 +43611,10 @@ var require_scss = __commonJS(function(exports, module) {
     "view-timeline-axis",
     "view-timeline-inset",
     "view-timeline-name",
+    "view-transition-class",
+    "view-transition-group",
     "view-transition-name",
+    "view-transition-scope",
     "visibility",
     "voice-balance",
     "voice-duration",
@@ -41662,6 +43638,55 @@ var require_scss = __commonJS(function(exports, module) {
     "z-index",
     "zoom"
   ].sort().reverse();
+  var COUNTER_STYLE_DESCRIPTORS = [
+    "additive-symbols",
+    "fallback",
+    "negative",
+    "pad",
+    "prefix",
+    "range",
+    "speak-as",
+    "suffix",
+    "symbols",
+    "system"
+  ];
+  var COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_\\u0080-\\uffff-]", "[a-zA-Z0-9_\\u0080-\\uffff-]");
+    const values = [
+      ...comments,
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      modes.CSS_NUMBER_MODE,
+      modes.FUNCTION_DISPATCH
+    ];
+    const parameters = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [...values, "self"]
+    };
+    return {
+      begin: regex.concat(/@counter-style/, regex.lookahead(regex.concat(trivia, "+", ident, trivia, "*", /\{/))),
+      beginScope: "keyword",
+      end: /\}/,
+      contains: [
+        ...comments,
+        {
+          begin: [
+            /(?:^|[\s;{])/,
+            regex.either(...COUNTER_STYLE_DESCRIPTORS),
+            regex.lookahead(regex.concat(trivia, "*", /:/))
+          ],
+          beginScope: { 2: "attribute" },
+          end: /(?=[;}])/,
+          contains: [...values, parameters]
+        }
+      ]
+    };
+  };
+  var PSEUDO_SELECTORS = PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
   function scss(hljs) {
     const modes = MODES(hljs);
     const PSEUDO_ELEMENTS$1 = PSEUDO_ELEMENTS;
@@ -41681,15 +43706,16 @@ var require_scss = __commonJS(function(exports, module) {
       contains: [
         hljs.C_LINE_COMMENT_MODE,
         hljs.C_BLOCK_COMMENT_MODE,
+        COUNTER_STYLE_AT_RULE(hljs, modes, { lineComments: true }),
         modes.CSS_NUMBER_MODE,
         {
           className: "selector-id",
-          begin: "#[A-Za-z0-9_-]+",
+          begin: "#" + SELECTOR_IDENT_RE("[A-Za-z0-9_-]", "[A-Za-z0-9_-]"),
           relevance: 0
         },
         {
           className: "selector-class",
-          begin: "\\.[A-Za-z0-9_-]+",
+          begin: "\\." + SELECTOR_IDENT_RE("[A-Za-z0-9_-]", "[A-Za-z0-9_-]"),
           relevance: 0
         },
         modes.ATTRIBUTE_SELECTOR_MODE,
@@ -41698,6 +43724,7 @@ var require_scss = __commonJS(function(exports, module) {
           begin: "\\b(" + TAGS.join("|") + ")\\b",
           relevance: 0
         },
+        modes.KEYFRAME_POSITION,
         {
           className: "selector-pseudo",
           begin: ":(" + PSEUDO_CLASSES$1.join("|") + ")"
@@ -41731,7 +43758,9 @@ var require_scss = __commonJS(function(exports, module) {
             hljs.QUOTE_STRING_MODE,
             hljs.APOS_STRING_MODE,
             modes.IMPORTANT,
-            modes.FUNCTION_DISPATCH
+            modes.URL_FUNCTION,
+            modes.FUNCTION_DISPATCH,
+            modes.CSS_IDENTIFIER
           ]
         },
         {
@@ -41741,6 +43770,7 @@ var require_scss = __commonJS(function(exports, module) {
             keyword: "@page @font-face"
           }
         },
+        SCOPE_AT_RULE(hljs, modes, { lineComments: true }),
         {
           begin: "@",
           end: "[{;]",
@@ -41751,9 +43781,15 @@ var require_scss = __commonJS(function(exports, module) {
             attribute: MEDIA_FEATURES.join(" ")
           },
           contains: [
+            hljs.C_LINE_COMMENT_MODE,
+            hljs.C_BLOCK_COMMENT_MODE,
             {
               begin: AT_IDENTIFIER,
               className: "keyword"
+            },
+            {
+              match: /\bselector(?=\()/,
+              scope: "built_in"
             },
             {
               begin: /[a-z-]+(?=:)/,
@@ -45883,7 +47919,7 @@ var require_stan = __commonJS(function(exports, module) {
         {
           scope: "built_in",
           keywords: DISTRIBUTIONS,
-          begin: regex.concat(/\w*/, regex.either(...DISTRIBUTIONS), /(_lpdf|_lupdf|_lpmf|_cdf|_lcdf|_lccdf|_qf)(?=\s*[\(.*\)])/)
+          begin: regex.concat(/\b\w*/, regex.either(...DISTRIBUTIONS), /(_lpdf|_lupdf|_lpmf|_cdf|_lcdf|_lccdf|_qf)(?=\s*[\(.*\)])/)
         },
         {
           begin: [
@@ -45896,14 +47932,13 @@ var require_stan = __commonJS(function(exports, module) {
         {
           begin: [
             /~/,
-            /\s*\w+(?=\s*[\(.*\)])/,
-            "(?!.*/\b(" + regex.either(...DISTRIBUTIONS) + ")\b)"
+            /\s*\w+(?=\s*[\(.*\)])/
           ],
           scope: { 2: "title.function" }
         },
         {
           scope: "title.function",
-          begin: /\w*(_lpdf|_lupdf|_lpmf|_cdf|_lcdf|_lccdf|_qf)(?=\s*[\(.*\)])/
+          begin: /\b\w*(_lpdf|_lupdf|_lpmf|_cdf|_lcdf|_lccdf|_qf)(?=\s*[\(.*\)])/
         },
         {
           scope: "number",
@@ -46027,7 +48062,64 @@ var require_step21 = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/stylus.js
 var require_stylus = __commonJS(function(exports, module) {
+  var ESCAPE_RE = "\\\\(?:" + "[\\da-fA-F]{6}(?=[\\da-fA-F])" + "|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?" + "|[^\\da-fA-F\\r\\n]" + ")";
+  var SELECTOR_IDENT_RE = (first, rest) => "(?:" + first + "|" + ESCAPE_RE + ")(?:" + rest + "|" + ESCAPE_RE + ")*";
+  var CSS_LENGTH_UNITS = [
+    "svmin",
+    "svmax",
+    "lvmin",
+    "lvmax",
+    "dvmin",
+    "dvmax",
+    "cqmin",
+    "cqmax",
+    "vmin",
+    "vmax",
+    "dpcm",
+    "dppx",
+    "grad",
+    "turn",
+    "svw",
+    "svh",
+    "svi",
+    "svb",
+    "lvw",
+    "lvh",
+    "lvi",
+    "lvb",
+    "dvw",
+    "dvh",
+    "dvi",
+    "dvb",
+    "cqw",
+    "cqh",
+    "cqi",
+    "cqb",
+    "rem",
+    "dpi",
+    "kHz",
+    "deg",
+    "rad",
+    "em",
+    "ex",
+    "ch",
+    "vw",
+    "vh",
+    "vi",
+    "vb",
+    "cm",
+    "mm",
+    "in",
+    "pt",
+    "pc",
+    "px",
+    "Hz",
+    "ms",
+    "%",
+    "s"
+  ];
   var MODES = (hljs) => {
+    const regex = hljs.regex;
     return {
       IMPORTANT: {
         scope: "meta",
@@ -46046,6 +48138,21 @@ var require_stylus = __commonJS(function(exports, module) {
         className: "built_in",
         begin: /[\w-]+(?=\()/
       },
+      URL_FUNCTION: {
+        begin: [/\b(?:url|data-uri)\b/, /\(/],
+        beginScope: { 1: "built_in" },
+        end: /\)|\n/,
+        endsWithParent: true,
+        contains: [
+          hljs.APOS_STRING_MODE,
+          hljs.QUOTE_STRING_MODE,
+          {
+            scope: "string",
+            begin: /[^)\s,'"{}]/,
+            end: /(?=[)\s'"{}])/
+          }
+        ]
+      },
       ATTRIBUTE_SELECTOR_MODE: {
         scope: "selector-attr",
         begin: /\[/,
@@ -46058,12 +48165,22 @@ var require_stylus = __commonJS(function(exports, module) {
       },
       CSS_NUMBER_MODE: {
         scope: "number",
-        begin: hljs.NUMBER_RE + "(" + "%|em|ex|ch|rem" + "|vw|vh|vmin|vmax" + "|cm|mm|in|pt|pc|px" + "|deg|grad|rad|turn" + "|s|ms" + "|Hz|kHz" + "|dpi|dpcm|dppx" + ")?",
+        begin: regex.concat(hljs.NUMBER_RE, regex.optional(regex.either(...CSS_LENGTH_UNITS)))
+      },
+      CSS_IDENTIFIER: {
+        match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
         relevance: 0
       },
       CSS_VARIABLE: {
-        className: "attr",
-        begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+        scope: "attr",
+        match: /--[A-Za-z0-9_-]+/
+      },
+      KEYFRAME_POSITION: {
+        match: [
+          /(?:^|[\s,{}])/,
+          /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+        ],
+        scope: { 2: "selector-tag" }
       }
     };
   };
@@ -46189,6 +48306,26 @@ var require_stylus = __commonJS(function(exports, module) {
     "foreignObject",
     "clipPath"
   ];
+  var FONT_FEATURE_AT_RULES = [
+    "annotation",
+    "character-variant",
+    "font-feature-values",
+    "ornaments",
+    "styleset",
+    "stylistic",
+    "swash"
+  ];
+  var FONT_FEATURE_AT_RULE = (hljs, { lineBounded = false } = {}) => ({
+    begin: hljs.regex.either(/@font-feature-values(?=["'])/, hljs.regex.concat(/@/, "(?:" + FONT_FEATURE_AT_RULES.join("|") + ")", /(?!\s*[:(])(?=[\s{]|\/\*|$)/)),
+    beginScope: "keyword",
+    end: lineBounded ? /(?=[{;}\r\n]|$)/ : /(?=[{;}])/,
+    contains: [
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      hljs.C_BLOCK_COMMENT_MODE,
+      hljs.C_LINE_COMMENT_MODE
+    ]
+  });
   var TAGS = [
     ...HTML_TAGS,
     ...SVG_TAGS
@@ -46204,6 +48341,7 @@ var require_stylus = __commonJS(function(exports, module) {
     "device-height",
     "device-width",
     "display-mode",
+    "dynamic-range",
     "forced-colors",
     "grid",
     "height",
@@ -46216,12 +48354,14 @@ var require_stylus = __commonJS(function(exports, module) {
     "pointer",
     "prefers-color-scheme",
     "prefers-contrast",
+    "prefers-reduced-data",
     "prefers-reduced-motion",
     "prefers-reduced-transparency",
     "resolution",
     "scan",
     "scripting",
     "update",
+    "video-dynamic-range",
     "width",
     "min-width",
     "max-width",
@@ -46289,7 +48429,15 @@ var require_stylus = __commonJS(function(exports, module) {
     "visited",
     "where"
   ].sort().reverse();
+  var DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+    "checkmark",
+    "details-content",
+    "file-selector-button",
+    "picker",
+    "picker-icon"
+  ];
   var PSEUDO_ELEMENTS = [
+    ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
     "after",
     "backdrop",
     "before",
@@ -46298,12 +48446,21 @@ var require_stylus = __commonJS(function(exports, module) {
     "first-letter",
     "first-line",
     "grammar-error",
+    "highlight",
     "marker",
     "part",
     "placeholder",
+    "search-text",
     "selection",
     "slotted",
-    "spelling-error"
+    "spelling-error",
+    "target-text",
+    "view-transition",
+    "view-transition-group",
+    "view-transition-group-children",
+    "view-transition-image-pair",
+    "view-transition-old",
+    "view-transition-new"
   ].sort().reverse();
   var ATTRIBUTES = [
     "accent-color",
@@ -46313,6 +48470,7 @@ var require_stylus = __commonJS(function(exports, module) {
     "alignment-baseline",
     "all",
     "anchor-name",
+    "anchor-scope",
     "animation",
     "animation-composition",
     "animation-delay",
@@ -46685,6 +48843,10 @@ var require_stylus = __commonJS(function(exports, module) {
     "pointer-events",
     "position",
     "position-anchor",
+    "position-area",
+    "position-try",
+    "position-try-fallbacks",
+    "position-try-order",
     "position-visibility",
     "print-color-adjust",
     "quotes",
@@ -46803,7 +48965,10 @@ var require_stylus = __commonJS(function(exports, module) {
     "view-timeline-axis",
     "view-timeline-inset",
     "view-timeline-name",
+    "view-transition-class",
+    "view-transition-group",
     "view-transition-name",
+    "view-transition-scope",
     "visibility",
     "voice-balance",
     "voice-duration",
@@ -46827,12 +48992,78 @@ var require_stylus = __commonJS(function(exports, module) {
     "z-index",
     "zoom"
   ].sort().reverse();
+  var COUNTER_STYLE_DESCRIPTORS = [
+    "additive-symbols",
+    "fallback",
+    "negative",
+    "pad",
+    "prefix",
+    "range",
+    "speak-as",
+    "suffix",
+    "symbols",
+    "system"
+  ];
+  var COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+    const regex = hljs.regex;
+    const comments = lineComments ? [hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE] : [hljs.C_BLOCK_COMMENT_MODE];
+    const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+    const ident = SELECTOR_IDENT_RE("[a-zA-Z_\\u0080-\\uffff-]", "[a-zA-Z0-9_\\u0080-\\uffff-]");
+    const values = [
+      ...comments,
+      hljs.QUOTE_STRING_MODE,
+      hljs.APOS_STRING_MODE,
+      modes.CSS_NUMBER_MODE,
+      modes.FUNCTION_DISPATCH
+    ];
+    const parameters = {
+      begin: /\(/,
+      end: /\)/,
+      contains: [...values, "self"]
+    };
+    return {
+      begin: regex.concat(/@counter-style/, regex.lookahead(regex.concat(trivia, "+", ident, trivia, "*", /\{/))),
+      beginScope: "keyword",
+      end: /\}/,
+      contains: [
+        ...comments,
+        {
+          begin: [
+            /(?:^|[\s;{])/,
+            regex.either(...COUNTER_STYLE_DESCRIPTORS),
+            regex.lookahead(regex.concat(trivia, "*", /:/))
+          ],
+          beginScope: { 2: "attribute" },
+          end: /(?=[;}])/,
+          contains: [...values, parameters]
+        }
+      ]
+    };
+  };
+  PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
   function stylus(hljs) {
     const modes = MODES(hljs);
     const AT_MODIFIERS = "and or not only";
     const VARIABLE = {
       className: "variable",
       begin: "\\$" + hljs.IDENT_RE
+    };
+    const PROPERTY_VALUE_MODES = [
+      modes.HEXCOLOR,
+      VARIABLE,
+      hljs.APOS_STRING_MODE,
+      hljs.QUOTE_STRING_MODE,
+      modes.CSS_NUMBER_MODE,
+      hljs.C_BLOCK_COMMENT_MODE,
+      modes.IMPORTANT,
+      modes.URL_FUNCTION,
+      modes.FUNCTION_DISPATCH,
+      modes.CSS_IDENTIFIER
+    ];
+    const CUSTOM_PROPERTY_PARENS = {
+      begin: /\(/,
+      end: /\)/,
+      contains: ["self", modes.CSS_VARIABLE, ...PROPERTY_VALUE_MODES]
     };
     const AT_KEYWORDS = [
       "charset",
@@ -46843,14 +49074,45 @@ var require_stylus = __commonJS(function(exports, module) {
       "for",
       "import",
       "include",
-      "keyframes",
       "media",
       "mixin",
       "page",
+      "supports",
       "warn",
       "while"
     ];
-    const LOOKAHEAD_TAG_END = "(?=[.\\s\\n[:,(])";
+    const regex = hljs.regex;
+    const SELECTOR_IDENT_RE$1 = SELECTOR_IDENT_RE("[a-zA-Z]", "[a-zA-Z0-9_-]");
+    const LOOKAHEAD_TAG_END = /(?=[.\s\n[:,(])/;
+    const TAG_RE = regex.either(...TAGS);
+    const SELECTOR = (sigil, scope, boundary = "") => ({
+      scope,
+      begin: regex.concat(sigil, SELECTOR_IDENT_RE$1, boundary)
+    });
+    const TAG_SELECTOR = {
+      scope: "selector-tag",
+      begin: regex.concat(/\b/, TAG_RE, LOOKAHEAD_TAG_END)
+    };
+    const COMPACT_PSEUDO = (sigil, names) => ({
+      scope: "selector-pseudo",
+      begin: regex.concat(sigil, regex.either(...names))
+    });
+    const COMPACT_SELECTOR = {
+      begin: regex.concat(/^[ \t]*[.#]/, /(?=[A-Za-z_\\-][^>\n+~{]*[>+~][^{\n]*{)/),
+      returnBegin: true,
+      end: /(?={)/,
+      contains: [
+        SELECTOR(/\./, "selector-class"),
+        SELECTOR(/#/, "selector-id"),
+        {
+          scope: "selector-tag",
+          match: regex.concat(/\b/, TAG_RE, /\b/)
+        },
+        COMPACT_PSEUDO(/&?:/, PSEUDO_CLASSES),
+        COMPACT_PSEUDO(/&?::?/, PSEUDO_ELEMENTS),
+        modes.ATTRIBUTE_SELECTOR_MODE
+      ]
+    };
     const ILLEGAL = [
       "\\?",
       "(\\bReturn\\b)",
@@ -46875,26 +49137,24 @@ var require_stylus = __commonJS(function(exports, module) {
         hljs.APOS_STRING_MODE,
         hljs.C_LINE_COMMENT_MODE,
         hljs.C_BLOCK_COMMENT_MODE,
+        FONT_FEATURE_AT_RULE(hljs, { lineBounded: true }),
+        COMPACT_SELECTOR,
         modes.HEXCOLOR,
+        SELECTOR(/\./, "selector-class", LOOKAHEAD_TAG_END),
+        SELECTOR(/#/, "selector-id", LOOKAHEAD_TAG_END),
+        TAG_SELECTOR,
+        modes.KEYFRAME_POSITION,
         {
-          begin: "\\.[a-zA-Z][a-zA-Z0-9_-]*" + LOOKAHEAD_TAG_END,
-          className: "selector-class"
-        },
-        {
-          begin: "#[a-zA-Z][a-zA-Z0-9_-]*" + LOOKAHEAD_TAG_END,
-          className: "selector-id"
-        },
-        {
-          begin: "\\b(" + TAGS.join("|") + ")" + LOOKAHEAD_TAG_END,
-          className: "selector-tag"
+          className: "selector-pseudo",
+          begin: regex.concat(/&?:/, regex.either(...PSEUDO_CLASSES), LOOKAHEAD_TAG_END)
         },
         {
           className: "selector-pseudo",
-          begin: "&?:(" + PSEUDO_CLASSES.join("|") + ")" + LOOKAHEAD_TAG_END
+          begin: regex.concat(/&?::?/, regex.either(...PSEUDO_ELEMENTS), LOOKAHEAD_TAG_END)
         },
         {
-          className: "selector-pseudo",
-          begin: "&?:(:)?(" + PSEUDO_ELEMENTS.join("|") + ")" + LOOKAHEAD_TAG_END
+          match: /@property(?=\s+--)/,
+          scope: "keyword"
         },
         modes.ATTRIBUTE_SELECTOR_MODE,
         {
@@ -46911,10 +49171,31 @@ var require_stylus = __commonJS(function(exports, module) {
           }
         },
         {
+          scope: "keyword",
+          begin: /@(?:(?:-(?:o|moz|ms|webkit)-)?keyframes\b|layer(?=[\s;{]|\/\*|$))/,
+          starts: {
+            end: /[{;\n]/,
+            relevance: 0,
+            contains: [
+              hljs.C_LINE_COMMENT_MODE,
+              hljs.C_BLOCK_COMMENT_MODE,
+              VARIABLE,
+              hljs.QUOTE_STRING_MODE,
+              hljs.APOS_STRING_MODE,
+              modes.CSS_VARIABLE
+            ]
+          }
+        },
+        {
           className: "keyword",
           begin: "@((-(o|moz|ms|webkit)-)?(" + AT_KEYWORDS.join("|") + "))\\b"
         },
         VARIABLE,
+        COUNTER_STYLE_AT_RULE(hljs, modes, { lineComments: true }),
+        {
+          match: /@counter-style(?=[ \t]+[A-Za-z_\u0080-\uFFFF-])/,
+          scope: "keyword"
+        },
         modes.CSS_NUMBER_MODE,
         {
           className: "function",
@@ -46941,24 +49222,26 @@ var require_stylus = __commonJS(function(exports, module) {
             }
           ]
         },
+        {
+          scope: "attr",
+          begin: hljs.regex.concat(modes.CSS_VARIABLE.match, /(?=[ \t]*:)/),
+          starts: {
+            end: /;|$|(?=})/,
+            contains: [
+              CUSTOM_PROPERTY_PARENS,
+              modes.CSS_VARIABLE,
+              ...PROPERTY_VALUE_MODES
+            ]
+          }
+        },
         modes.CSS_VARIABLE,
         {
-          className: "attribute",
+          scope: "attribute",
           begin: "\\b(" + ATTRIBUTES.join("|") + ")\\b",
           starts: {
             end: /;|$/,
-            contains: [
-              modes.HEXCOLOR,
-              VARIABLE,
-              hljs.APOS_STRING_MODE,
-              hljs.QUOTE_STRING_MODE,
-              modes.CSS_NUMBER_MODE,
-              hljs.C_BLOCK_COMMENT_MODE,
-              modes.IMPORTANT,
-              modes.FUNCTION_DISPATCH
-            ],
-            illegal: /\./,
-            relevance: 0
+            contains: PROPERTY_VALUE_MODES,
+            illegal: /\./
           }
         },
         modes.FUNCTION_DISPATCH
@@ -47021,6 +49304,9 @@ var require_swift = __commonJS(function(exports, module) {
   }
   function lookahead(re) {
     return concat("(?=", re, ")");
+  }
+  function negativeLookahead(re) {
+    return concat("(?!", re, ")");
   }
   function concat(...args) {
     const joined = args.map((x) => source(x)).join("");
@@ -47278,6 +49564,7 @@ var require_swift = __commonJS(function(exports, module) {
     "swift"
   ];
   function swift(hljs) {
+    const TRAILING_PAREN_REGEX = /[^\S\r\n]*\(/;
     const WHITESPACE = {
       match: /\s+/,
       relevance: 0
@@ -47294,9 +49581,13 @@ var require_swift = __commonJS(function(exports, module) {
       ],
       className: { 2: "keyword" }
     };
-    const KEYWORD_GUARD = {
-      match: concat(/\./, either(...keywords)),
-      relevance: 0
+    const KEYWORD_PROP_GUARD = {
+      match: [
+        /\./,
+        either(...keywords.map(keywordWrapper)),
+        negativeLookahead(TRAILING_PAREN_REGEX)
+      ],
+      scope: { 2: "property" }
     };
     const PLAIN_KEYWORDS = keywords.filter((kw) => typeof kw === "string").concat(["_|0"]);
     const REGEX_KEYWORDS = keywords.filter((kw) => typeof kw !== "string").concat(keywordTypes).map(keywordWrapper);
@@ -47313,21 +49604,13 @@ var require_swift = __commonJS(function(exports, module) {
     };
     const KEYWORD_MODES = [
       DOT_KEYWORD,
-      KEYWORD_GUARD,
+      KEYWORD_PROP_GUARD,
       KEYWORD
     ];
-    const BUILT_IN_GUARD = {
-      match: concat(/\./, either(...builtIns)),
-      relevance: 0
-    };
     const BUILT_IN = {
-      className: "built_in",
-      match: concat(/\b/, either(...builtIns), /(?=\()/)
+      scope: "built_in",
+      match: concat(/\b/, either(...builtIns), lookahead(TRAILING_PAREN_REGEX))
     };
-    const BUILT_INS = [
-      BUILT_IN_GUARD,
-      BUILT_IN
-    ];
     const OPERATOR_GUARD = {
       match: /->/,
       relevance: 0
@@ -47543,7 +49826,7 @@ var require_swift = __commonJS(function(exports, module) {
         ...COMMENTS,
         REGEXP,
         ...KEYWORD_MODES,
-        ...BUILT_INS,
+        BUILT_IN,
         ...OPERATORS,
         NUMBER,
         STRING,
@@ -47594,11 +49877,12 @@ var require_swift = __commonJS(function(exports, module) {
       endsParent: true,
       illegal: /["']/
     };
+    const FUNCTION_IDENT = either(QUOTED_IDENTIFIER.match, identifier, operator);
     const FUNCTION_OR_MACRO = {
       match: [
         /(func|macro)/,
         /\s+/,
-        either(QUOTED_IDENTIFIER.match, identifier, operator)
+        FUNCTION_IDENT
       ],
       className: {
         1: "keyword",
@@ -47657,7 +49941,7 @@ var require_swift = __commonJS(function(exports, module) {
     };
     const CLASS_FUNC_DECLARATION = {
       match: [
-        /class\b/,
+        /\bclass\b/,
         /\s+/,
         /func\b/,
         /\s+/,
@@ -47671,7 +49955,7 @@ var require_swift = __commonJS(function(exports, module) {
     };
     const CLASS_VAR_DECLARATION = {
       match: [
-        /class\b/,
+        /\bclass\b/,
         /\s+/,
         /var\b/
       ],
@@ -47682,7 +49966,7 @@ var require_swift = __commonJS(function(exports, module) {
     };
     const TYPE_DECLARATION = {
       begin: [
-        /(struct|protocol|class|extension|enum|actor)/,
+        /\b(struct|protocol|class|extension|enum|actor)/,
         /\s+/,
         identifier,
         /\s*/
@@ -47710,12 +49994,44 @@ var require_swift = __commonJS(function(exports, module) {
         }
       ]
     };
+    function noneOf(list) {
+      return negativeLookahead(either(...list));
+    }
+    const METHODS_ONLY = [...keywords, ...builtIns];
+    const FUNCTION_CALL = {
+      variants: [
+        {
+          match: [
+            /\./,
+            FUNCTION_IDENT,
+            lookahead(TRAILING_PAREN_REGEX)
+          ],
+          scope: { 2: "title.function.invoke" }
+        },
+        {
+          match: [
+            /\./,
+            FUNCTION_IDENT,
+            negativeLookahead(TRAILING_PAREN_REGEX)
+          ],
+          scope: { 2: "property" }
+        },
+        {
+          scope: "title.function.invoke",
+          match: concat(either(/\b/, /#/), noneOf(METHODS_ONLY.map((x) => concat(x, TRAILING_PAREN_REGEX))), FUNCTION_IDENT, lookahead(TRAILING_PAREN_REGEX))
+        },
+        {
+          scope: "title.function.invoke",
+          match: concat(QUOTED_IDENTIFIER.match, lookahead(TRAILING_PAREN_REGEX))
+        }
+      ]
+    };
     for (const variant of STRING.variants) {
       const interpolation = variant.contains.find((mode) => mode.label === "interpol");
       interpolation.keywords = KEYWORDS;
       const submodes = [
         ...KEYWORD_MODES,
-        ...BUILT_INS,
+        BUILT_IN,
         ...OPERATORS,
         NUMBER,
         STRING,
@@ -47753,14 +50069,15 @@ var require_swift = __commonJS(function(exports, module) {
         },
         REGEXP,
         ...KEYWORD_MODES,
-        ...BUILT_INS,
+        BUILT_IN,
         ...OPERATORS,
         NUMBER,
         STRING,
-        ...IDENTIFIERS,
         ...ATTRIBUTES,
         TYPE,
-        TUPLE
+        TUPLE,
+        FUNCTION_CALL,
+        ...IDENTIFIERS
       ]
     };
   }
@@ -47820,12 +50137,42 @@ var require_taggerscript = __commonJS(function(exports, module) {
 // node_modules/highlight.js/lib/languages/yaml.js
 var require_yaml = __commonJS(function(exports, module) {
   function yaml(hljs) {
+    const regex = hljs.regex;
     const LITERALS = "true false yes no null";
     const URI_CHARACTERS = "[\\w#;/?:@&=+$,.~*'()[\\]]+";
+    const ANCHOR_NAME_RE = /\w[^\s,[\]{}]*/;
+    const NODE_START_BEFORE_RE = /(?:^[ \t]*|[-?:][ \t]+|[[{,][ \t]*|(?:^|\s)!\S*[ \t]+)$/;
+    const onlyAtNodeStart = (match, response) => {
+      const lookback = match.input.slice(Math.max(0, match.index - 128), match.index);
+      const lineStart = lookback.lastIndexOf(`
+`) + 1;
+      const before = lookback.slice(lineStart);
+      if (!NODE_START_BEFORE_RE.test(before))
+        response.ignoreMatch();
+    };
+    const KEY_RUN_CHAR_CLASS = "[\\w*@ :()\\./-]";
+    const runProbes = new Map;
+    const withinImplicitKeyLimit = (match, response) => {
+      const keyChars = match[0].length - 1;
+      const T = 1025 - keyChars;
+      if (match.index < T)
+        return;
+      let probe = runProbes.get(T);
+      if (!probe) {
+        probe = new RegExp("^" + KEY_RUN_CHAR_CLASS + "{" + T + "}$");
+        runProbes.set(T, probe);
+      }
+      if (probe.test(match.input.slice(match.index - T, match.index))) {
+        response.ignoreMatch();
+      }
+    };
     const KEY = {
-      className: "attr",
+      scope: "attr",
       variants: [
-        { begin: /[\w*@][\w*@ :()\./-]*:(?=[ \t]|$)/ },
+        {
+          begin: /[\w*@][\w*@ :()\./-]{0,1023}:(?=[ \t]|$)/,
+          "on:begin": withinImplicitKeyLimit
+        },
         {
           begin: /"[\w*@][\w*@ :()\./-]*":(?=[ \t]|$)/
         },
@@ -47929,8 +50276,8 @@ var require_yaml = __commonJS(function(exports, module) {
         relevance: 10
       },
       {
-        className: "string",
-        begin: "[\\|>]([1-9]?[+-])?[ ]*\\n( +)[^ ][^\\n]*\\n(\\2[^\\n]+\\n?)*"
+        scope: "string",
+        begin: regex.concat(/[\|>]/, /([1-9]?[+-])?/, /(?:[ ]*\n)+/, /( +)/, /[^ ][^\n]*\n/, regex.anyNumberOfTimes(regex.concat(regex.anyNumberOfTimes(/[ ]*\n/), /\2[^\n]+\n?/)))
       },
       {
         begin: "<%[%=-]?",
@@ -47957,12 +50304,14 @@ var require_yaml = __commonJS(function(exports, module) {
         begin: "!!" + URI_CHARACTERS
       },
       {
-        className: "meta",
-        begin: "&" + hljs.UNDERSCORE_IDENT_RE + "$"
+        scope: "meta",
+        match: regex.concat("&", ANCHOR_NAME_RE),
+        "on:begin": onlyAtNodeStart
       },
       {
-        className: "meta",
-        begin: "\\*" + hljs.UNDERSCORE_IDENT_RE + "$"
+        scope: "meta",
+        match: regex.concat(/\*/, ANCHOR_NAME_RE),
+        "on:begin": onlyAtNodeStart
       },
       {
         className: "bullet",
@@ -48064,13 +50413,19 @@ var require_tcl = __commonJS(function(exports, module) {
       "bgerror",
       "binary",
       "break",
+      "callback",
       "catch",
       "cd",
       "chan",
+      "classvariable",
       "clock",
       "close",
       "concat",
+      "const",
       "continue",
+      "coroinject",
+      "coroprobe",
+      "coroutine",
       "dde",
       "dict",
       "encoding",
@@ -48089,7 +50444,9 @@ var require_tcl = __commonJS(function(exports, module) {
       "flush",
       "for",
       "foreach",
+      "foreachLine",
       "format",
+      "fpclassify",
       "gets",
       "glob",
       "global",
@@ -48102,23 +50459,42 @@ var require_tcl = __commonJS(function(exports, module) {
       "join",
       "lappend|10",
       "lassign|10",
+      "ledit",
       "lindex|10",
+      "link",
       "linsert|10",
       "list",
       "llength|10",
+      "lmap",
       "load",
+      "lpop",
       "lrange|10",
+      "lremove",
       "lrepeat|10",
       "lreplace|10",
       "lreverse|10",
       "lsearch|10",
+      "lseq",
       "lset|10",
       "lsort|10",
       "mathfunc",
       "mathop",
       "memory",
       "msgcat",
+      "my",
+      "myclass",
+      "mymethod",
       "namespace",
+      "next",
+      "nextto",
+      "oo::abstract",
+      "oo::class",
+      "oo::configurable",
+      "oo::copy",
+      "oo::define",
+      "oo::objdefine",
+      "oo::object",
+      "oo::singleton",
       "open",
       "package",
       "parray",
@@ -48131,6 +50507,7 @@ var require_tcl = __commonJS(function(exports, module) {
       "puts",
       "pwd",
       "read",
+      "readFile",
       "refchan",
       "regexp",
       "registry",
@@ -48140,6 +50517,7 @@ var require_tcl = __commonJS(function(exports, module) {
       "safe",
       "scan",
       "seek",
+      "self",
       "set",
       "socket",
       "source",
@@ -48147,6 +50525,9 @@ var require_tcl = __commonJS(function(exports, module) {
       "string",
       "subst",
       "switch",
+      "tailcall",
+      "tcl::prefix",
+      "tcl::process",
       "tcl_endOfWord",
       "tcl_findLibrary",
       "tcl_startOfNextWord",
@@ -48156,9 +50537,12 @@ var require_tcl = __commonJS(function(exports, module) {
       "tcltest",
       "tclvars",
       "tell",
+      "throw",
       "time",
+      "timerate",
       "tm",
       "trace",
+      "try",
       "unknown",
       "unload",
       "unset",
@@ -48167,12 +50551,20 @@ var require_tcl = __commonJS(function(exports, module) {
       "upvar",
       "variable",
       "vwait",
-      "while"
+      "while",
+      "writeFile",
+      "yield",
+      "yieldto",
+      "zipfs",
+      "zlib"
     ];
     return {
       name: "Tcl",
       aliases: ["tk"],
-      keywords: KEYWORDS,
+      keywords: {
+        $pattern: /[a-zA-Z_]\w*(::\w+)*/,
+        keyword: KEYWORDS
+      },
       contains: [
         hljs.COMMENT(";[ \\t]*#", "$"),
         hljs.COMMENT("^[ \\t]*#", "$"),
@@ -48843,7 +51235,7 @@ var require_typescript = __commonJS(function(exports, module) {
       isTrulyOpeningTag: (match, response) => {
         const afterMatchIndex = match[0].length + match.index;
         const nextChar = match.input[afterMatchIndex];
-        if (nextChar === "<" || nextChar === ",") {
+        if (nextChar === "<" || nextChar === "," || nextChar === "[") {
           response.ignoreMatch();
           return;
         }
@@ -48985,6 +51377,7 @@ var require_typescript = __commonJS(function(exports, module) {
         hljs.C_LINE_COMMENT_MODE
       ]
     };
+    const VALUE_START_RE = "(" + hljs.RE_STARTERS_RE + "|\\b(case|return|throw)\\b)\\s*";
     const SUBST_INTERNALS = [
       hljs.APOS_STRING_MODE,
       hljs.QUOTE_STRING_MODE,
@@ -49000,7 +51393,15 @@ var require_typescript = __commonJS(function(exports, module) {
       end: /\}/,
       keywords: KEYWORDS$1,
       contains: [
-        "self"
+        "self",
+        COMMENT,
+        { match: /\+\+|--/, skip: true },
+        {
+          begin: regex.concat(VALUE_START_RE, /(?=\/)/),
+          end: /(?=\S)/,
+          keywords: "return throw case",
+          contains: [COMMENT, hljs.inherit(hljs.REGEXP_MODE, { endsParent: true })]
+        }
       ].concat(SUBST_INTERNALS)
     });
     const SUBST_AND_COMMENTS = [].concat(COMMENT, SUBST.contains);
@@ -49055,8 +51456,8 @@ var require_typescript = __commonJS(function(exports, module) {
     };
     const CLASS_REFERENCE = {
       relevance: 0,
-      match: regex.either(/\bJSON/, /\b[A-Z][a-z]+([A-Z][a-z]*|\d)*/, /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/, /\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),
-      className: "title.class",
+      match: regex.either(/\bJSON/, /\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/, /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/, /\b[A-Z]{2,}[a-z]+([A-Z][a-z]+|\d)*([A-Z][a-z]*)*/),
+      scope: "title.class",
       keywords: {
         _: [
           ...TYPES,
@@ -49066,9 +51467,9 @@ var require_typescript = __commonJS(function(exports, module) {
     };
     const USE_STRICT = {
       label: "use_strict",
-      className: "meta",
+      scope: "meta",
       relevance: 10,
-      begin: /^\s*['"]use (strict|asm)['"]/
+      match: /^[^\S\r\n\u2028\u2029]*['"]use (strict|asm)['"]/
     };
     const FUNCTION_DEFINITION = {
       variants: [
@@ -49163,7 +51564,7 @@ var require_typescript = __commonJS(function(exports, module) {
       name: "JavaScript",
       aliases: ["js", "jsx", "mjs", "cjs"],
       keywords: KEYWORDS$1,
-      exports: { PARAMS_CONTAINS, CLASS_REFERENCE },
+      exports: { PARAMS_CONTAINS, CLASS_REFERENCE, TEMPLATE_STRING },
       illegal: /#(?![$_A-Za-z])/,
       contains: [
         hljs.SHEBANG({
@@ -49189,7 +51590,7 @@ var require_typescript = __commonJS(function(exports, module) {
         },
         FUNCTION_VARIABLE,
         {
-          begin: "(" + hljs.RE_STARTERS_RE + "|\\b(case|return|throw)\\b)\\s*",
+          begin: VALUE_START_RE,
           keywords: "return throw case",
           relevance: 0,
           contains: [
@@ -49330,9 +51731,9 @@ var require_typescript = __commonJS(function(exports, module) {
       contains: [tsLanguage.exports.CLASS_REFERENCE]
     };
     const USE_STRICT = {
-      className: "meta",
+      scope: "meta",
       relevance: 10,
-      begin: /^\s*['"]use strict['"]/
+      match: /^[^\S\r\n\u2028\u2029]*['"]use strict['"]/
     };
     const TS_SPECIFIC_KEYWORDS = [
       "type",
@@ -49385,6 +51786,28 @@ var require_typescript = __commonJS(function(exports, module) {
     swapMode(tsLanguage, "use_strict", USE_STRICT);
     const functionDeclaration = tsLanguage.contains.find((m) => m.label === "func.def");
     functionDeclaration.relevance = 0;
+    const TYPE_PARAMETERS = {
+      begin: /</,
+      end: />/,
+      keywords: KEYWORDS$1,
+      contains: [
+        { match: /=>/ },
+        hljs.APOS_STRING_MODE,
+        hljs.QUOTE_STRING_MODE,
+        tsLanguage.exports.TEMPLATE_STRING,
+        tsLanguage.exports.CLASS_REFERENCE,
+        "self"
+      ]
+    };
+    functionDeclaration.variants.unshift({
+      match: [
+        /function/,
+        /\s+/,
+        IDENT_RE$1,
+        /(?=\s*<)/
+      ]
+    });
+    functionDeclaration.contains.unshift(TYPE_PARAMETERS);
     Object.assign(tsLanguage, {
       name: "TypeScript",
       aliases: [
@@ -50999,10 +53422,10 @@ var require_x86asm = __commonJS(function(exports, module) {
           relevance: 0
         },
         {
-          className: "symbol",
+          scope: "symbol",
           variants: [
-            { begin: "^\\s*[A-Za-z._?][A-Za-z0-9_$#@~.?]*(:|\\s+label)" },
-            { begin: "^\\s*%%[A-Za-z0-9_$#@~.?]*:" }
+            { begin: /^[ \t]*[A-Za-z._?][A-Za-z0-9_$#@~.?]*(:|[ \t]+label)/ },
+            { begin: /^[ \t]*%%[A-Za-z0-9_$#@~.?]*:/ }
           ],
           relevance: 0
         },
@@ -51017,8 +53440,8 @@ var require_x86asm = __commonJS(function(exports, module) {
           relevance: 0
         },
         {
-          className: "meta",
-          begin: /^\s*\.[\w_-]+/
+          scope: "meta",
+          begin: /^[ \t]*\.[\w_-]+/
         }
       ]
     };
@@ -51228,7 +53651,8 @@ var require_xl = __commonJS(function(exports, module) {
 
 // node_modules/highlight.js/lib/languages/xquery.js
 var require_xquery = __commonJS(function(exports, module) {
-  function xquery(_hljs) {
+  function xquery(hljs) {
+    const regex = hljs.regex;
     const KEYWORDS = [
       "module",
       "schema",
@@ -51510,8 +53934,10 @@ var require_xquery = __commonJS(function(exports, module) {
       end: /\{/,
       excludeEnd: true
     };
+    const ATTR_VALUE = regex.either(/"(?:[^"\n]|"")*"/, /'(?:[^'\n]|'')*'/);
+    const ATTR = regex.concat(/\s+[^\s=>"'/]+/, /\s*=\s*/, ATTR_VALUE);
     const DIRECT = {
-      begin: /<([\w._:-]+)(\s+\S*=('|").*('|"))?>/,
+      begin: regex.concat(/<[\w._:-]+/, regex.anyNumberOfTimes(ATTR), /\s*>/),
       end: /(\/[\w._:-]+>)/,
       subLanguage: "xml",
       contains: [
@@ -51591,7 +54017,7 @@ var require_zephir = __commonJS(function(exports, module) {
           contains: [hljs.BACKSLASH_ESCAPE]
         },
         {
-          begin: /(::|->)+[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*/
+          begin: /(::|->)[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*/
         },
         {
           className: "function",
@@ -51777,6 +54203,7 @@ var require_lib = __commonJS(function(exports, module) {
   hljs.registerLanguage("nsis", require_nsis());
   hljs.registerLanguage("objectivec", require_objectivec());
   hljs.registerLanguage("ocaml", require_ocaml());
+  hljs.registerLanguage("odin", require_odin());
   hljs.registerLanguage("openscad", require_openscad());
   hljs.registerLanguage("oxygene", require_oxygene());
   hljs.registerLanguage("parser3", require_parser3());
@@ -51853,7 +54280,7 @@ var require_lib = __commonJS(function(exports, module) {
 var require_package = __commonJS(function(exports, module) {
   module.exports = {
     name: "hylite",
-    version: "1.0.7",
+    version: "1.0.8",
     description: "A command line tool for highlighting code",
     author: "Peter @peterbe Bengtsson",
     license: "MIT",
@@ -51886,7 +54313,7 @@ var require_package = __commonJS(function(exports, module) {
     },
     devDependencies: {
       "@biomejs/biome": "2.5.15",
-      "bun-types": "1.4.3",
+      "bun-types": "1.5.0",
       husky: "^9.1.7",
       np: "^10.3.0"
     },
@@ -51894,8 +54321,8 @@ var require_package = __commonJS(function(exports, module) {
       typescript: "^5.9.3"
     },
     dependencies: {
-      commander: "^14.0.2",
-      "highlight.js": "^11.12.0"
+      commander: "^14.0.3",
+      "highlight.js": "^11.13.0"
     },
     engines: {
       node: "^16 || ^18 || ^20 || ^21 || ^22",
