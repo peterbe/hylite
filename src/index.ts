@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { version as packageJsonVersion } from "../package.json";
 import fs, { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -94,8 +95,7 @@ async function main(
   } = {},
 ) {
   if (version) {
-    const packageJson = require("../package.json");
-    process.stdout.write(`${packageJson.version}\n`);
+    process.stdout.write(`${packageJsonVersion}\n`);
     return;
   }
   if (listCss) {
