@@ -17,12 +17,12 @@
     "css": "bun run src/index.ts -c",
     "list-css": "bun run src/index.ts --list-css",
     "install:husky": "husky install",
-    "compile": "bun build src/index.ts --outfile out/hylite --minify --sourcemap --bytecode --compile",
-    "compile:linux-arm64": "bun build src/index.ts --target=bun-linux-arm64 --outfile out/hylite-linux-arm64 --minify --sourcemap --bytecode --compile",
-    "compile:linux-x64": "bun build src/index.ts --target=bun-linux-x64 --outfile out/hylite-linux-x64 --minify --sourcemap --bytecode --compile",
-    "compile:darwin-arm64": "bun build src/index.ts --target=bun-darwin-arm64 --outfile out/hylite-darwin-arm64 --minify --sourcemap --bytecode --compile",
-    "compile:darwin-x64": "bun build src/index.ts --target=bun-darwin-x64 --outfile out/hylite-darwin-x64 --minify --sourcemap --bytecode --compile",
-    "compile:windows-x64": "bun build src/index.ts --target=bun-windows-x64 --outfile out/hylite-windows-x64.exe --minify --sourcemap --bytecode --compile",
+    "compile": "bun build src/index.ts --outfile out/hylite --bytecode --compile",
+    "compile:linux-arm64": "bun build src/index.ts --target=bun-linux-arm64 --outfile out/hylite-linux-arm64 --bytecode --compile",
+    "compile:linux-x64": "bun build src/index.ts --target=bun-linux-x64 --outfile out/hylite-linux-x64 --bytecode --compile",
+    "compile:darwin-arm64": "bun build src/index.ts --target=bun-darwin-arm64 --outfile out/hylite-darwin-arm64 --bytecode --compile",
+    "compile:darwin-x64": "bun build src/index.ts --target=bun-darwin-x64 --outfile out/hylite-darwin-x64 --bytecode --compile",
+    "compile:windows-x64": "bun build src/index.ts --target=bun-windows-x64 --outfile out/hylite-windows-x64.exe --bytecode --compile",
     "test": "bun test",
     "lint": "biome check",
     "lint:fix": "biome check --write --unsafe",
@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
-    "bun-types": "1.4.3",
+    "bun-types": "1.5.0",
     "husky": "^9.1.7",
     "np": "^10.3.0"
   },
@@ -41,8 +41,8 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "commander": "^14.0.2",
-    "highlight.js": "^11.12.0"
+    "commander": "^14.0.3",
+    "highlight.js": "^11.13.0"
   },
   "engines": {
     "node": "^16 || ^18 || ^20 || ^21 || ^22",
